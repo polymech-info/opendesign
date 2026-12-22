@@ -60,12 +60,14 @@ Original: [clawnify/OpenDesign](https://github.com/clawnify/OpenDesign). This fo
 - **PNG** downloads the same 2× render; Shift-click writes `.OpenDesign/designs/title_n.png`
 - **Shot** on the top toolbar asks the tanit chat Chrome extension for a real tab PNG and writes `docs/assets/screenshot_n.png` under the process cwd
 - **JSON** downloads the multi-page canvas document
+- **Document** edits the design Markdown; Mermaid fences render as widgets you can edit as source or on the canvas
+- **MD** downloads GitHub Markdown (` ```mermaid ` fences)
 - Headless `pm-opendesign export` uses Chrome/Edge on the same canvas (store screenshots)
 
 ### Agents
 
 - Design DSL — stable IDs, roles, widgets, styles, content, and geometry in a compact text format
-- Chat in the editor (Tanit host tools) plus `pm-opendesign prompt` / `query` for batch edits
+- Chat in the editor (Tanit host tools) plus `pm-opendesign prompt` / `query` for batch edits. The editor mints a serve key, sends it as Bearer, and skips a daemon that rejects that key
 - MCP for Cursor / Claude Desktop (`pm-opendesign mcp` or `POST /api/mcp`)
 
 ### Local-first
@@ -157,6 +159,7 @@ pm-opendesign [--port 3727] [--no-browser]
 pm-opendesign ls
 pm-opendesign export [id|name] [-o out.png] [--page 1] [--scale 2]
 pm-opendesign export [id|name] --format dsl [-o design.md] [--page 1]
+pm-opendesign export [id|name] --format md [-o design.md]
 pm-opendesign query [id|name] "type=txt role=title"
 pm-opendesign prompt [id|name] "Move the title down 20px"
 pm-opendesign mcp

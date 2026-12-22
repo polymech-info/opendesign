@@ -20,3 +20,5 @@ export * from "./journal-snapshot";
 export * from "./style-context";
 export * from "./layout-issues";
 export * from "./thumbnails";
+export * from "./mermaid";
+export * from "./markdown-doc";

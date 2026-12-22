@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { designDslMarkdown } from "../cli-dsl.js";
+import { githubMarkdown } from "../design/markdown-doc.js";
 import { designFileSlug, runExport } from "../cli-export.js";
 import { serializeDsl } from "../design/index.js";
 import { resolveIconDir } from "../server/icon-dir.js";
@@ -111,7 +112,14 @@ export async function exportDesignFile(opts: {
       opts.out,
       slugName(session.design.name, opts.page, pageCount, "md"),
     );
-    const written = writeText(out, designDslMarkdown(session.design.name, opts.page, serializeDsl(session.doc)));
+    const written = writeText(
+      out,
+      githubMarkdown({
+        name: session.design.name,
+        markdown: session.design.markdown,
+        pages: session.design.pages,
+      }),
+    );
     return {
       ok: true,
       format: "md",

@@ -8,6 +8,8 @@
 // shift every left/top from the seed JSON.
 
 import { bundledFeatureCardsTemplate } from "../design/example.js";
+import { canvasJsonFromMermaid, defaultFlowchartSource } from "../design/mermaid.js";
+import { defaultDiagramMarkdown } from "../design/markdown-doc.js";
 
 export interface SeedTemplate {
   id: string;
@@ -17,6 +19,7 @@ export interface SeedTemplate {
   width: number;
   height: number;
   sort_order: number;
+  markdown?: string;
 }
 
 const leftTop = { originX: "left", originY: "top" } as const;
@@ -286,4 +289,27 @@ export const SEED_TEMPLATES: SeedTemplate[] = [
   paperTemplate("paper-a5-landscape", "A5 Landscape", 794, 559, 8, "210×148 mm"),
   paperTemplate("paper-a6", "A6 Portrait", 397, 559, 9, "105×148 mm"),
   paperTemplate("paper-a6-landscape", "A6 Landscape", 559, 397, 10, "148×105 mm"),
+  {
+    id: "flow-td",
+    name: "Flowchart TD",
+    category: "diagram",
+    canvas_json: canvasJsonFromMermaid(defaultFlowchartSource(), { width: 1600, height: 900 }),
+    width: 1600,
+    height: 900,
+    sort_order: 11,
+    markdown: defaultDiagramMarkdown("Flowchart TD"),
+  },
+  {
+    id: "flow-lr",
+    name: "Flowchart LR",
+    category: "diagram",
+    canvas_json: canvasJsonFromMermaid("flowchart LR\n    start[\"Start\"] --> check{\"Ready?\"}\n    check -->|yes| done[\"Done\"]\n    check -->|no| start", { width: 1600, height: 900 }),
+    width: 1600,
+    height: 900,
+    sort_order: 12,
+    markdown: defaultDiagramMarkdown(
+      "Flowchart LR",
+      "flowchart LR\n    start[\"Start\"] --> check{\"Ready?\"}\n    check -->|yes| done[\"Done\"]\n    check -->|no| start",
+    ),
+  },
 ];

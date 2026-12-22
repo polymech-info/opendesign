@@ -1,4 +1,5 @@
 import * as fabric from "fabric";
+import { connectorNodeHit, snapConnectorToDiagramNodes } from "./diagram-snap";
 import { clearSnapGuides, snapScenePoint, type ScenePoint } from "./snap-guides";
 
 export type ConnectorKind = "line" | "arrow" | "elbow" | "curve";
@@ -332,6 +333,30 @@ export function applyConnectorPatch(obj: fabric.FabricObject, patch: Partial<Con
   const next = sanitizeConnector({ ...readConnector(obj), ...patch });
   applyConnectorGeometry(obj, next);
   installConnectorControls(obj);
+  syncConnectorLabel(obj);
+}
+
+export function bindConnectorEnds(canvas: fabric.Canvas, connector: fabric.FabricObject) {
+  if (!isConnectorObject(connector)) return;
+  const spec = readConnector(connector);
+  if (!spec) return;
+  const tagged = connector as ConnectorObject & { _from?: string; _to?: string };
+  tagged._from = connectorNodeHit(canvas, connector, spec.start) || undefined;
+  tagged._to = connectorNodeHit(canvas, connector, spec.end) || undefined;
+}
+
+export function moveBoundConnectors(canvas: fabric.Canvas, id: string, dx: number, dy: number) {
+  if (!dx && !dy) return;
+  for (const obj of canvas.getObjects()) {
+    if (!isConnectorObject(obj)) continue;
+    const tagged = obj as ConnectorObject & { _from?: string; _to?: string };
+    const spec = readConnector(obj);
+    if (!spec) continue;
+    const patch: { start?: ScenePoint; end?: ScenePoint } = {};
+    if (tagged._from === id) patch.start = { x: spec.start.x + dx, y: spec.start.y + dy };
+    if (tagged._to === id) patch.end = { x: spec.end.x + dx, y: spec.end.y + dy };
+    if (patch.start || patch.end) applyConnectorPatch(obj, patch);
+  }
 }
 
 export function applyBalloonPatch(obj: fabric.FabricObject, patch: Partial<BalloonSpec>) {
@@ -377,6 +402,7 @@ export function restoreMarkupObjects(root: fabric.StaticCanvas | fabric.Group) {
     decorateMarkupObject(obj);
     if (obj instanceof fabric.Group) restoreMarkupObjects(obj);
   }
+  if (!(root instanceof fabric.Group)) syncConnectorLabels(root);
 }
 
 export function bakeMarkupTransform(obj: fabric.FabricObject) {
@@ -457,6 +483,7 @@ function applyConnectorGeometry(obj: fabric.Path, spec: ConnectorSpec) {
   hideDefaultHandles(obj);
   obj.setCoords();
   obj.dirty = true;
+  syncConnectorLabel(obj);
 }
 
 function applyBalloonGeometry(obj: fabric.Path, spec: BalloonSpec) {
@@ -518,13 +545,22 @@ function pointControl(key: "start" | "end" | "mid" | "tail", fill: string) {
       const canvas = target.canvas;
       let next = { x, y };
       if (canvas) next = snapScenePoint(canvas, next, target, eventData);
+      if (canvas && (key === "start" || key === "end")) {
+        const spec = readConnector(target);
+        const from = key === "start" ? spec?.end : spec?.start;
+        const nodeHit = snapConnectorToDiagramNodes(canvas, next, target, from);
+        if (nodeHit) next = nodeHit.point;
+      }
       moveMarkupPoint(target, key, next);
       canvas?.requestRenderAll();
       return true;
     },
     mouseUpHandler: (_eventData, transform) => {
       const canvas = transform.target.canvas;
-      if (canvas) clearSnapGuides(canvas);
+      if (canvas) {
+        clearSnapGuides(canvas);
+        bindConnectorEnds(canvas, transform.target);
+      }
       return true;
     },
   });
@@ -643,6 +679,69 @@ function headOf(value: unknown, fallback: LineHead): LineHead {
 
 function midpoint(a: ScenePoint, b: ScenePoint): ScenePoint {
   return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+}
+
+type EdgeLabelObject = fabric.FabricObject & { _edgeLabelFor?: string };
+
+function connectorLabelText(connector: fabric.FabricObject): string {
+  const label = (connector as ConnectorObject & { _edgeLabel?: string })._edgeLabel;
+  return typeof label === "string" ? label.trim() : "";
+}
+
+function findConnectorLabel(canvas: fabric.StaticCanvas | fabric.Canvas, edgeId: string): EdgeLabelObject | undefined {
+  return canvas.getObjects().find((obj) => (obj as EdgeLabelObject)._edgeLabelFor === edgeId) as EdgeLabelObject | undefined;
+}
+
+export function syncConnectorLabel(connector: fabric.FabricObject) {
+  const canvas = connector.canvas;
+  if (!canvas || !isConnectorObject(connector)) return;
+  const edgeId = typeof (connector as { _id?: string })._id === "string" ? (connector as { _id?: string })._id || "" : "";
+  if (!edgeId) return;
+  const spec = readConnector(connector);
+  const text = connectorLabelText(connector);
+  const existing = findConnectorLabel(canvas, edgeId);
+  if (!spec || !text) {
+    if (existing) canvas.remove(existing);
+    return;
+  }
+  const mid = midpoint(spec.start, spec.end);
+  const width = Math.max(56, Math.min(180, text.length * 7 + 16));
+  if (existing) {
+    existing.set({
+      left: mid.x - width / 2,
+      top: mid.y - 10,
+      width,
+      text,
+      selectable: false,
+      evented: false,
+    });
+    existing.setCoords();
+    return;
+  }
+  const label = new fabric.Textbox(text, {
+    originX: "left",
+    originY: "top",
+    left: mid.x - width / 2,
+    top: mid.y - 10,
+    width,
+    fontSize: 12,
+    fontFamily: "Inter",
+    fontWeight: "500",
+    fill: "#334155",
+    textAlign: "center",
+    backgroundColor: "#f8fafc",
+    selectable: false,
+    evented: false,
+  });
+  (label as EdgeLabelObject)._edgeLabelFor = edgeId;
+  (label as EdgeLabelObject & { _id?: string })._id = `${edgeId}_label`;
+  canvas.add(label);
+}
+
+export function syncConnectorLabels(root: fabric.StaticCanvas | fabric.Canvas) {
+  for (const obj of root.getObjects()) {
+    if (isConnectorObject(obj)) syncConnectorLabel(obj);
+  }
 }
 
 function add(p: ScenePoint, dx: number, dy: number): ScenePoint {

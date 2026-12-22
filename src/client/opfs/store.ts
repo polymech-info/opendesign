@@ -423,7 +423,7 @@ async function route(method: string, path: string, query: URLSearchParams, body:
     return listed;
   }
   if (method === "POST" && path === "/api/designs") {
-    const input = (body ?? {}) as { name?: string; canvas_json?: string; width?: number; height?: number };
+    const input = (body ?? {}) as { name?: string; canvas_json?: string; width?: number; height?: number; markdown?: string };
     const created = nowIso();
     const id = crypto.randomUUID();
     const canvas = sanitizeCanvasJSONString(input.canvas_json || "{}");
@@ -434,6 +434,7 @@ async function route(method: string, path: string, query: URLSearchParams, body:
       width: input.width || 1080,
       height: input.height || 1080,
       thumbnail_url: null,
+      markdown: input.markdown,
       created_at: created,
       updated_at: created,
       updated_by: "editor",
@@ -533,11 +534,12 @@ async function route(method: string, path: string, query: URLSearchParams, body:
   if (designId && method === "PUT") {
     const row = findDesign(store, decodeURIComponent(designId[1]));
     if (!row) throw new HttpError(404, "Not found");
-    const patch = (body ?? {}) as Partial<Pick<Design, "name" | "canvas_json" | "width" | "height" | "thumbnail_url">>;
+    const patch = (body ?? {}) as Partial<Pick<Design, "name" | "canvas_json" | "width" | "height" | "thumbnail_url" | "markdown">>;
     if (patch.name != null) row.name = patch.name;
     if (patch.canvas_json != null) row.canvas_json = sanitizeCanvasJSONString(patch.canvas_json);
     if (patch.width != null) row.width = patch.width;
     if (patch.height != null) row.height = patch.height;
+    if (patch.markdown != null) row.markdown = patch.markdown;
     if (patch.thumbnail_url !== undefined) {
       row.thumbnail_url = patch.thumbnail_url;
       row.thumbnail_at = row.updated_at;

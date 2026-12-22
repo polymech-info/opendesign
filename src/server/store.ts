@@ -48,6 +48,7 @@ export type Design = {
   height: number;
   thumbnail_url: string | null;
   thumbnail_at?: string | null;
+  markdown?: string;
   created_at: string;
   updated_at: string;
   updated_by?: DesignWriter;
@@ -64,6 +65,7 @@ export type Template = {
   height: number;
   thumbnail_url: string | null;
   sort_order: number;
+  markdown?: string;
   source?: Source;
 };
 
@@ -152,7 +154,7 @@ export function getDesignRevision(roots: Roots, id: string): DesignRevision | nu
 
 export function createDesign(
   roots: Roots,
-  input: { name?: string; canvas_json?: string; width?: number; height?: number }
+  input: { name?: string; canvas_json?: string; width?: number; height?: number; markdown?: string }
 ): Design {
   const id = randomUUID();
   const created = nowIso();
@@ -172,6 +174,7 @@ export function createDesign(
     width: input.width || 1080,
     height: input.height || 1080,
     thumbnail_url: null,
+    markdown: input.markdown,
     created_at: created,
     updated_at: created,
     pages: [page],
@@ -184,7 +187,7 @@ export function createDesign(
 export function updateDesign(
   roots: Roots,
   id: string,
-  patch: Partial<Pick<Design, "name" | "canvas_json" | "width" | "height" | "thumbnail_url">>,
+  patch: Partial<Pick<Design, "name" | "canvas_json" | "width" | "height" | "thumbnail_url" | "markdown">>,
   updatedBy: DesignWriter = "editor",
 ): Design | null {
   const hit = findInLayers<DesignRecord>(roots, "designs", id);
@@ -199,6 +202,7 @@ export function updateDesign(
     height: patch.height ?? hit.row.height,
     thumbnail_url: patch.thumbnail_url !== undefined ? patch.thumbnail_url : hit.row.thumbnail_url,
     thumbnail_at: patch.thumbnail_url !== undefined ? hit.row.updated_at : hit.row.thumbnail_at,
+    markdown: patch.markdown !== undefined ? patch.markdown : hit.row.markdown,
     updated_at: nowIso(),
     updated_by: updatedBy,
     pages: hit.row.pages ?? [],
@@ -248,6 +252,7 @@ export function duplicateDesign(roots: Roots, id: string): DesignRecord | null {
     height: src.height,
     thumbnail_url: null,
     thumbnail_at: null,
+    markdown: src.markdown,
     created_at: created,
     updated_at: created,
     updated_by: "editor",
@@ -266,6 +271,7 @@ export function importDesignRecord(
     height: number;
     canvas_json: string;
     thumbnail_url: string | null;
+    markdown?: string;
     pages: { title: string; canvas_json: string; sort_order: number }[];
   },
 ): DesignRecord {
@@ -293,6 +299,7 @@ export function importDesignRecord(
     height: input.height || 1080,
     thumbnail_url: input.thumbnail_url,
     thumbnail_at: input.thumbnail_url ? created : null,
+    markdown: input.markdown,
     created_at: created,
     updated_at: created,
     updated_by: "editor",

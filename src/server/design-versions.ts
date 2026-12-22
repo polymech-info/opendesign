@@ -26,6 +26,7 @@ export type DesignVersion = DesignVersionMeta & {
   canvas_json: string;
   pages: Page[];
   thumbnail_url: string | null;
+  markdown?: string;
 };
 
 const VERSION_FILE = /^(.+)_(\d+)\.json$/;
@@ -48,7 +49,7 @@ function nowIso() {
   return new Date().toISOString();
 }
 
-export function designContentHash(row: Pick<DesignRecord, "name" | "width" | "height" | "canvas_json" | "pages">): string {
+export function designContentHash(row: Pick<DesignRecord, "name" | "width" | "height" | "canvas_json" | "pages" | "markdown">): string {
   const hash = createHash("sha1");
   hash.update(row.name);
   hash.update("\0");
@@ -63,6 +64,7 @@ export function designContentHash(row: Pick<DesignRecord, "name" | "width" | "he
     hash.update(page.canvas_json ?? "");
     hash.update("\0");
   }
+  hash.update(row.markdown ?? "");
   return hash.digest("hex");
 }
 
@@ -188,6 +190,7 @@ export function createDesignVersion(
     thumbnail_url: design.thumbnail_url,
     canvas_json: design.canvas_json,
     pages: design.pages ?? [],
+    markdown: design.markdown,
   };
   const layer: Layer = design.source === "global" ? "global" : "project";
   writeJsonFile(versionPath(layerRoot(roots, layer), design.id, rev), row);
@@ -232,6 +235,7 @@ export function restoreDesignVersion(
     height: version.height || live.height,
     canvas_json: version.canvas_json,
     thumbnail_url: version.thumbnail_url ?? live.thumbnail_url,
+    markdown: version.markdown ?? live.markdown,
     pages: version.pages?.length ? version.pages : live.pages,
     updated_at: nowIso(),
     updated_by: updatedBy,

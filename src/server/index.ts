@@ -46,6 +46,7 @@ const DesignSchema = z.object({
   height: z.number(),
   thumbnail_url: z.string().nullable(),
   thumbnail_at: z.string().nullable().optional(),
+  markdown: z.string().optional(),
   created_at: z.string(),
   updated_at: z.string(),
   updated_by: z.enum(["editor", "cli"]).optional(),
@@ -82,6 +83,7 @@ const TemplateSchema = z.object({
   height: z.number(),
   thumbnail_url: z.string().nullable(),
   sort_order: z.number(),
+  markdown: z.string().optional(),
   source: z.string().optional(),
 });
 
@@ -419,6 +421,7 @@ Lists MERGE both folders (union). Same id/filename: project copy is used; unique
               canvas_json: z.string().optional(),
               width: z.number().optional(),
               height: z.number().optional(),
+              markdown: z.string().optional(),
             }),
           },
         },
@@ -445,6 +448,7 @@ Lists MERGE both folders (union). Same id/filename: project copy is used; unique
               width: z.number().optional(),
               height: z.number().optional(),
               thumbnail_url: z.string().optional(),
+              markdown: z.string().optional(),
             }),
           },
         },

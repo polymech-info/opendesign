@@ -7,6 +7,8 @@ import { isIconObject } from "./tabler-icons";
 export const GRID_SIZE = 10;
 /** How close an edge/center must be to snap, in scene pixels. */
 export const SNAP_TOLERANCE = 6;
+/** Connector endpoints use a screen-pixel budget so fit-zoom diagram boards still snap. */
+export const CONNECTOR_SNAP_SCREEN_PX = 12;
 /** Apply grid only after the pointer settles — live grid fights the drag and jumps between cells. */
 export const GRID_SNAP_DEBOUNCE_MS = 100;
 const GUIDE_COLOR = "#ec4899";
@@ -141,6 +143,10 @@ function unionBounds(boxes: Bounds[]): Bounds | null {
     cx: (left + right) / 2,
     cy: (top + bottom) / 2,
   };
+}
+
+function isMermaidNode(obj: fabric.FabricObject): boolean {
+  return !!(obj as { _mermaidNode?: boolean })._mermaidNode;
 }
 
 function isWalkableGroup(obj: fabric.FabricObject): obj is fabric.Group {
@@ -481,6 +487,19 @@ export function neighborBounds(canvas: fabric.Canvas, skip: fabric.FabricObject)
   return collectTargets(canvas, movingSubtree(skip), ancestorSet(skip));
 }
 
+export function canvasDisplayScale(canvas: fabric.Canvas): number {
+  const el = canvas.getElement?.() ?? canvas.lowerCanvasEl;
+  const css = Number.parseFloat(el?.style?.width || "") || 0;
+  const width = css || canvas.getWidth?.() || canvas.width || 0;
+  if (!el || !width) return 1;
+  const shown = el.getBoundingClientRect().width;
+  return shown > 0 ? shown / width : 1;
+}
+
+export function snapToleranceForCanvas(canvas: fabric.Canvas, screenPx = CONNECTOR_SNAP_SCREEN_PX): number {
+  return screenPx / Math.max(canvasDisplayScale(canvas), 0.05);
+}
+
 export function snapScenePoint(
   canvas: fabric.Canvas,
   point: ScenePoint,
@@ -491,7 +510,12 @@ export function snapScenePoint(
     setSnapGuides(canvas, []);
     return point;
   }
-  const hit = snapPointToBoxes(point, neighborBounds(canvas, skip), pageBounds(canvas));
+  const hit = snapPointToBoxes(
+    point,
+    neighborBounds(canvas, skip),
+    pageBounds(canvas),
+    snapToleranceForCanvas(canvas),
+  );
   setSnapGuides(canvas, hit?.guides ?? []);
   return hit?.point ?? point;
 }
@@ -751,7 +775,7 @@ function collectTargets(
       collectLeafBounds(obj, leaves);
       const outer = unionBounds(leaves);
       if (outer) boxes.push(outer);
-      boxes.push(...leaves);
+      if (!isMermaidNode(obj)) boxes.push(...leaves);
       return;
     }
     boxes.push(sceneBounds(obj));

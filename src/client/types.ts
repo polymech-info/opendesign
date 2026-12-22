@@ -6,6 +6,7 @@ export interface Design {
   height: number;
   thumbnail_url: string | null;
   thumbnail_at?: string | null;
+  markdown?: string;
   created_at: string;
   updated_at: string;
   updated_by?: "editor" | "cli";
@@ -60,6 +61,7 @@ export interface Template {
   height: number;
   thumbnail_url: string | null;
   sort_order: number;
+  markdown?: string;
 }
 
 export interface LibraryElement {

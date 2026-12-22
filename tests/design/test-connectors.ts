@@ -8,6 +8,7 @@ import {
   shorten,
 } from "../../src/client/lib/connectors.ts";
 import { snapPointToBoxes, SNAP_TOLERANCE } from "../../src/client/lib/snap-guides.ts";
+import { borderPointToward, nearestBorderPoint } from "../../src/client/lib/diagram-snap.ts";
 
 const start = { x: 0, y: 0 };
 const end = { x: 100, y: 0 };
@@ -62,6 +63,14 @@ assert.ok(along);
 assert.equal(along.point.y, 40);
 assert.ok(along.point.x > 100 && along.point.x < 180);
 assert.ok(Math.abs(along.point.x - 128) < 1e-6, "edge snap keeps the along-edge coordinate");
+
+const inside = nearestBorderPoint(box, { x: 140, y: 50 });
+assert.equal(inside.x, 140);
+assert.equal(inside.y, 40);
+
+const fromBelow = borderPointToward(box, { x: 140, y: 80 }, { x: 140, y: 200 });
+assert.equal(fromBelow.x, 140);
+assert.equal(fromBelow.y, 120);
 
 const speech = buildBalloonPath({
   kind: "speech",

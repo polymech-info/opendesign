@@ -27,6 +27,15 @@ export const FABRIC_EXTRA_PROPS = [
   "_connector",
   "_isBalloon",
   "_balloon",
+  "_shapeKind",
+  "_mermaidNode",
+  "_mermaidParent",
+  "_mermaidSubgraph",
+  "_mermaidLabel",
+  "_from",
+  "_to",
+  "_edgeLabel",
+  "_edgeLabelFor",
 ] as const;
 
 type ImageWithRadius = fabric.FabricImage & { _cornerRadius?: number };

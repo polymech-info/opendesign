@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -106,6 +107,48 @@ async function probeReady(url: string, timeoutMs = 800): Promise<boolean> {
   }
 }
 
+/** Protected routes 401 even when `/health` reports `auth_required: false`. */
+export async function probeAuthorized(url: string, key: string, timeoutMs = 800): Promise<boolean> {
+  try {
+    const headers: Record<string, string> = {};
+    if (key) {
+      headers.authorization = `Bearer ${key}`;
+      headers["x-api-key"] = key;
+    }
+    const ac = new AbortController();
+    const t = setTimeout(() => ac.abort(), timeoutMs);
+    const res = await fetch(`${url.replace(/\/$/, "")}/v1/host-tool-providers`, {
+      headers,
+      signal: ac.signal,
+    });
+    clearTimeout(t);
+    return res.status !== 401;
+  } catch {
+    return false;
+  }
+}
+
+function serveKeyPath(cwd: string) {
+  return path.join(cwd, "llm-serve-key");
+}
+
+/** `OPEND_LLM_KEY` wins. Otherwise reuse or mint a per-project serve key. */
+export function resolveServeKey(cwd: string): string {
+  const fromEnv = (process.env.OPEND_LLM_KEY || "").trim();
+  if (fromEnv) return fromEnv;
+  const file = serveKeyPath(cwd);
+  try {
+    const stored = fs.readFileSync(file, "utf8").trim();
+    if (stored) return stored;
+  } catch {
+    /* mint below */
+  }
+  const minted = randomBytes(24).toString("base64url");
+  fs.mkdirSync(cwd, { recursive: true });
+  fs.writeFileSync(file, minted, { encoding: "utf8", mode: 0o600 });
+  return minted;
+}
+
 function pipeChildLogs(child: ChildProcess) {
   const write = (chunk: Buffer | string) => {
     const text = String(chunk).trimEnd();
@@ -203,7 +246,7 @@ function spawnTanit(
   if (opts.hostToolProvider) {
     args.push("--host-tool-provider", `${opts.hostToolProvider.id}=${opts.hostToolProvider.url}`);
   }
-  if (key) args.push("--serve-api-key", key);
+  args.push("--serve-api-key", key);
 
   const env = { ...process.env };
   delete env.TANIT_SERVE_API_KEY;
@@ -224,11 +267,25 @@ function spawnTanit(
   return child;
 }
 
+async function attachIfAuthorized(opts: EnsureLlmOpts, url: string, key: string): Promise<boolean> {
+  if (!handle) return false;
+  if (!(await probeReady(url))) return false;
+  if (!(await probeAuthorized(url, key))) {
+    console.warn(`  LLM:     ${url} is running but rejected the serve key`);
+    return false;
+  }
+  handle.url = url;
+  handle.key = key;
+  console.log(`  LLM:     ${url} (already running)`);
+  await attachHostProvider(opts, handle);
+  return true;
+}
+
 async function runEnsure(opts: EnsureLlmOpts): Promise<LlmHandle> {
   const envUrl = process.env.OPEND_LLM_URL?.trim();
   const requested = envUrl || `http://${DEFAULT_HOST}:${DEFAULT_PORT}`;
   const parsed = parseLlmUrl(requested);
-  const key = (process.env.OPEND_LLM_KEY || "").trim();
+  const key = resolveServeKey(opts.cwd);
   fs.mkdirSync(opts.cwd, { recursive: true });
 
   if (!handle) {
@@ -252,14 +309,10 @@ async function runEnsure(opts: EnsureLlmOpts): Promise<LlmHandle> {
     handle.cwd = opts.cwd;
   }
 
-  if (await probeReady(handle.url)) {
-    console.log(`  LLM:     ${handle.url} (already running)`);
-    await attachHostProvider(opts, handle);
-    return handle;
-  }
+  if (await attachIfAuthorized(opts, handle.url, key)) return handle;
 
   if (childAlive(handle.child)) {
-    if (await waitReady(handle.url, handle.child, 20_000)) {
+    if (await waitReady(handle.url, handle.child, 20_000) && (await probeAuthorized(handle.url, key))) {
       console.log(`  LLM:     ${handle.url}`);
       await attachHostProvider(opts, handle);
       return handle;
@@ -278,25 +331,34 @@ async function runEnsure(opts: EnsureLlmOpts): Promise<LlmHandle> {
       `  LLM:     not running at ${parsed.url} — tanit-cli not found. Set OPEND_TANIT_CLI or start:\n` +
         `           tanit-cli --no-gui llm agent --serve --host ${parsed.host} --port ${parsed.port} --preset ${
           (process.env.OPEND_LLM_PRESET || "quick").trim() || "quick"
-        } --consent-ui yolo`,
+        } --consent-ui yolo --serve-api-key <key>`,
     );
     return handle;
   }
 
-  const ports = llmPortCandidates(parsed.port, Boolean(envUrl));
+  const pinned = Boolean(envUrl);
+  const ports = llmPortCandidates(parsed.port, pinned);
   for (const port of ports) {
     const url = `http://${parsed.host}:${port}`;
     if (await probeReady(url)) {
-      handle.url = url;
-      console.log(`  LLM:     ${url} (already running)`);
-      await attachHostProvider(opts, handle);
-      return handle;
+      if (await attachIfAuthorized(opts, url, key)) return handle;
+      if (pinned) {
+        handle.url = url;
+        console.warn(
+          `  LLM:     ${url} rejected the serve key. Set OPEND_LLM_KEY to the daemon key.`,
+        );
+        return handle;
+      }
+      continue;
     }
 
     const child = spawnTanit(exe, parsed.host, port, opts, key);
     handle.child = child;
     handle.url = url;
     if (await waitReady(url, child, 45_000)) {
+      if (!(await probeAuthorized(url, key))) {
+        console.warn(`  LLM:     ${url} became ready but rejected the serve key`);
+      }
       if (port !== parsed.port) console.log(`  LLM:     port ${parsed.port} busy, using ${port}`);
       console.log(`  LLM:     ${url}`);
       await attachHostProvider(opts, handle);
@@ -318,7 +380,7 @@ function emptyHandle(opts: EnsureLlmOpts): LlmHandle {
   const envUrl = process.env.OPEND_LLM_URL?.trim();
   const requested = envUrl || `http://${DEFAULT_HOST}:${DEFAULT_PORT}`;
   const parsed = parseLlmUrl(requested);
-  const key = (process.env.OPEND_LLM_KEY || "").trim();
+  const key = resolveServeKey(opts.cwd);
   fs.mkdirSync(opts.cwd, { recursive: true });
   if (!handle) {
     handle = {
@@ -414,8 +476,8 @@ export async function proxyLlmRequest(c: Context, llm: LlmTarget) {
     if (hopByHop(lower) || lower === "authorization" || lower === "x-api-key") return;
     headers.set(name, value);
   });
-  // OpenAI SDK always sends a dummy Bearer. An open `--serve` has no key —
-  // do not forward or invent one. Only inject when OPEND_LLM_KEY is set.
+  // OpenAI SDK always sends a dummy Bearer. Inject the serve key OpenDesign
+  // minted or read from OPEND_LLM_KEY. Loopback is not a credential.
   if (targetLlm.key) {
     headers.set("authorization", `Bearer ${targetLlm.key}`);
     headers.set("x-api-key", targetLlm.key);

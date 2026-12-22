@@ -8,7 +8,7 @@ import open from "open";
 import { listDesignsForCli, pickDesign, runExport } from "./cli-export.js";
 import { designPackFilename, packToZip, parsePackBytes } from "./design/design-pack.js";
 import { exportDesignPack, importDesignPack } from "./server/design-pack.js";
-import { exportDslMarkdown, queryDesignDsl } from "./cli-dsl.js";
+import { exportDslMarkdown, exportGithubMarkdown, queryDesignDsl } from "./cli-dsl.js";
 import { runCliPrompt } from "./cli-prompt.js";
 import { createOpenDesignApp } from "./server/index.js";
 import { resolveIconDir } from "./server/icon-dir.js";
@@ -146,7 +146,7 @@ try {
     const format = str("--format")?.trim().toLowerCase() || "png";
     const scaleRaw = str("--scale");
     const pageRaw = str("--page");
-    if (format === "dsl" || format === "md" || format === "markdown") {
+    if (format === "dsl") {
       const out = exportDslMarkdown({
         cwd: targetDir,
         query: rest[commandAt + 1],
@@ -156,7 +156,17 @@ try {
       console.log(out);
       process.exit(0);
     }
-    if (format !== "png") throw new Error(`Unknown export format "${format}" (use png or dsl)`);
+    if (format === "md" || format === "markdown" || format === "mermaid") {
+      const out = exportGithubMarkdown({
+        cwd: targetDir,
+        query: rest[commandAt + 1],
+        out: str("-o", "--out"),
+        page: pageRaw ? Math.max(1, parseInt(pageRaw, 10) || 1) : 1,
+      });
+      console.log(out);
+      process.exit(0);
+    }
+    if (format !== "png") throw new Error(`Unknown export format "${format}" (use png, dsl, md, or mermaid)`);
     await runExport({
       cwd: targetDir,
       query: rest[commandAt + 1],

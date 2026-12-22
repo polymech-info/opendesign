@@ -10,6 +10,8 @@ export const CANVAS_SIZE_MIN = 100;
 export const CANVAS_SIZE_MAX = 8192;
 
 export const CANVAS_SIZES: CanvasSize[] = [
+  { label: "Diagram board", width: 1600, height: 900 },
+  { label: "Diagram tall", width: 1200, height: 1600 },
   { label: "Screenshot / HD", width: 1920, height: 1080 },
   { label: "Screenshot / 2K", width: 2560, height: 1440 },
   { label: "LinkedIn Square", width: 1080, height: 1080 },

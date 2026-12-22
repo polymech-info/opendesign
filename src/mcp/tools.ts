@@ -335,13 +335,13 @@ function irTool(spec: (typeof DESIGN_TOOL_DOCS)[number]): McpTool {
 const exportDesignTool: McpTool = {
   name: "design_export",
   description:
-    "Write the selected page to a file and return {path}. format=dsl|md|json|png. path is relative to the project folder (or a directory). PNG uses the same headless Chrome export as pm-opendesign export (needs a built client).",
+    "Write the selected page to a file and return {path}. format=dsl|md|json|png. md writes GitHub Markdown with mermaid fences. path is relative to the project folder (or a directory). PNG uses the same headless Chrome export as pm-opendesign export (needs a built client).",
   inputSchema: {
     type: "object",
     properties: {
       design: { type: "string", description: "Design id or name" },
       page: { type: "integer", description: "1-based page (default 1)" },
-      format: { type: "string", enum: ["dsl", "md", "json", "png"], description: "Default dsl (writes .md)" },
+      format: { type: "string", enum: ["dsl", "md", "json", "png"], description: "Default dsl. md writes GitHub Markdown." },
       path: { type: "string", description: "Output file or directory. Default: <design-name>.md/.json/.png" },
       scale: { type: "number", description: "PNG multiplier (default 2)" },
     },

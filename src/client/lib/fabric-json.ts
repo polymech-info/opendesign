@@ -5,6 +5,35 @@ import { restoreStylePresets } from "./style-presets";
 import { restoreObjectGradients } from "./gradient";
 import { restoreMarkupObjects } from "./connectors";
 import { restoreElementGroups } from "./element-group";
+import { promoteDiagramLibraryNodes } from "./diagram-snap";
+import { restoreLiveCanvasMermaid } from "./diagram-nodes";
+
+function restoreMermaidNodes(root: fabric.StaticCanvas | fabric.Canvas) {
+  for (const obj of root.getObjects()) {
+    if (!(obj as { _mermaidNode?: boolean })._mermaidNode) continue;
+    const left = obj.left;
+    const top = obj.top;
+    if (obj instanceof fabric.Group && typeof obj.triggerLayout === "function") obj.triggerLayout();
+    const library = !!(obj as { _elementName?: string; _elementSource?: string })._elementName
+      || !!(obj as { _elementSource?: string })._elementSource;
+    if (!library) {
+      (obj as { _isElementGroup?: boolean })._isElementGroup = false;
+    }
+    obj.set({
+      originX: obj.originX === "center" ? "center" : "left",
+      originY: obj.originY === "center" ? "center" : "top",
+      left,
+      top,
+      subTargetCheck: library,
+      interactive: false,
+    });
+    obj.setCoords();
+  }
+}
+
+function promoteLoadedDiagramNodes(canvas: fabric.StaticCanvas | fabric.Canvas) {
+  promoteDiagramLibraryNodes(canvas);
+}
 import { restoreObjectIdentities } from "./object-identity";
 import { hydratePageBackground } from "./design-images";
 import { hydrateDesignIconFills } from "./design-icons";
@@ -82,6 +111,9 @@ export async function loadFabricJSON(
     restoreObjectGradients(canvas);
     restoreMarkupObjects(canvas);
     restoreElementGroups(canvas);
+    restoreMermaidNodes(canvas);
+    if ("getObjects" in canvas) promoteLoadedDiagramNodes(canvas);
+    restoreLiveCanvasMermaid(canvas, JSON.stringify(parsed));
     restoreObjectIdentities(canvas);
     restoreLockedBackgrounds(canvas);
     const doc = documentFromCanvasJson(JSON.stringify(parsed));

@@ -49,6 +49,7 @@ html.dark {
 /* ── Base ──────────────────────────────────────────────────────────── */
 html, body, #app {
   @apply h-full w-full overflow-hidden;
+  overflow: clip;
   overscroll-behavior: none;
 }
 
@@ -213,6 +214,22 @@ input[type="color"]::-webkit-color-swatch {
 .chat-md th, .chat-md td { @apply border border-border-dim px-1.5 py-0.5 text-left; }
 .chat-md th { @apply bg-surface-muted font-medium; }
 .chat-md hr { @apply my-2 border-border-dim; }
+
+.opend-md h1 { @apply text-[28px] font-semibold tracking-tight text-fg mt-0 mb-4; }
+.opend-md h2 { @apply text-[20px] font-semibold text-fg mt-8 mb-3; }
+.opend-md h3 { @apply text-[16px] font-semibold text-fg mt-6 mb-2; }
+.opend-md p { @apply my-3 text-[15px] leading-7 text-fg; }
+.opend-md ul, .opend-md ol { @apply my-3 pl-5 text-[15px] leading-7 text-fg; }
+.opend-md li { @apply my-1; }
+.opend-md a { @apply text-accent underline underline-offset-2; }
+.opend-md blockquote { @apply my-4 pl-3 text-fg-secondary; }
+.opend-md pre { @apply my-3 p-3 rounded-lg bg-surface-muted text-fg overflow-x-auto text-[12px]; }
+.opend-md :not(pre) > code { @apply px-1 py-0.5 rounded bg-surface-muted text-[12px] font-mono; }
+.opend-md table { @apply my-4 w-full text-[13px] border-collapse; }
+.opend-md th, .opend-md td { @apply border border-border-dim px-2 py-1 text-left; }
+.opend-md th { @apply bg-surface-muted font-medium; }
+.opend-md hr { @apply my-6 border-border-dim; }
+.opend-mermaid svg { display: block; max-width: 100%; height: auto; margin: 0 auto; }
 
 select {
   @apply appearance-none;

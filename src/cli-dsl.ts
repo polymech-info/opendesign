@@ -2,7 +2,10 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { queryNodes, resolveDesignDocument, serializeDsl } from "./design/index.js";
+import { githubMarkdown } from "./design/markdown-doc.js";
 import { pickDesign } from "./cli-export.js";
+import { resolveRoots } from "./server/paths.js";
+import * as store from "./server/store.js";
 
 function slug(name: string): string {
   return (
@@ -56,6 +59,30 @@ export function exportDslMarkdown(opts: {
   const out = path.resolve(opts.cwd, opts.out || filename);
   fs.mkdirSync(path.dirname(out), { recursive: true });
   fs.writeFileSync(out, designDslMarkdown(design.name, opts.page, serializeDsl(doc)), "utf8");
+  return out;
+}
+
+export function exportGithubMarkdown(opts: {
+  cwd: string;
+  query?: string;
+  page: number;
+  out?: string;
+}): string {
+  const design = pickDesign(opts.cwd, opts.query, "export");
+  const full = store.getDesign(resolveRoots(opts.cwd), design.id);
+  if (!full) throw new Error(`Design not found: ${design.id}`);
+  const filename = `${slug(full.name)}.md`;
+  const out = path.resolve(opts.cwd, opts.out || filename);
+  fs.mkdirSync(path.dirname(out), { recursive: true });
+  fs.writeFileSync(
+    out,
+    githubMarkdown({
+      name: full.name,
+      markdown: full.markdown,
+      pages: full.pages,
+    }),
+    "utf8",
+  );
   return out;
 }
 

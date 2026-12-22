@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useState } from "preact/hooks";
 
 export const THEME_STORAGE_KEY = "opend-theme";
 
@@ -14,8 +14,38 @@ export function readTheme(): Theme {
   return "light";
 }
 
+export function currentTheme(): Theme {
+  if (typeof document !== "undefined" && document.documentElement.classList.contains("dark")) {
+    return "dark";
+  }
+  return readTheme();
+}
+
 export function applyTheme(theme: Theme) {
   document.documentElement.classList.toggle("dark", theme === "dark");
+}
+
+export function subscribeTheme(listener: () => void): () => void {
+  if (typeof document === "undefined") return () => {};
+  const observer = new MutationObserver((mutations) => {
+    if (mutations.some((mutation) => mutation.type === "attributes" && mutation.attributeName === "class")) {
+      listener();
+    }
+  });
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+  return () => observer.disconnect();
+}
+
+export function useAppTheme(): Theme {
+  const [theme, setTheme] = useState<Theme>(currentTheme);
+
+  useEffect(() => {
+    const sync = () => setTheme(currentTheme());
+    sync();
+    return subscribeTheme(sync);
+  }, []);
+
+  return theme;
 }
 
 export function useTheme() {

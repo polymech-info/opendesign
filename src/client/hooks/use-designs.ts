@@ -18,6 +18,8 @@ export function useDesigns(getCanvasJSONForPage: (pageId: string) => string) {
   const [designs, setDesigns] = useState<Design[]>([]);
   const [templates, setTemplates] = useState<Template[]>([]);
   const [activeDesign, setActiveDesign] = useState<Design | null>(null);
+  const [markdown, setMarkdownState] = useState("");
+  const markdownRef = useRef("");
   const [pages, setPages] = useState<Page[]>([]);
   const [activePageId, setActivePageId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -157,6 +159,8 @@ export function useDesigns(getCanvasJSONForPage: (pageId: string) => string) {
     const d = await api<DesignWithPages>("GET", `/api/designs/${id}`);
     seenUpdatedAtRef.current = d.updated_at;
     setActiveDesign(d);
+    setMarkdownState(d.markdown ?? "");
+    markdownRef.current = d.markdown ?? "";
     setPages(d.pages);
     const page = d.pages.find((p) => p.id === activePageIdRef.current) ?? d.pages[0] ?? null;
     if (page) setActivePageId(page.id);
@@ -217,9 +221,10 @@ export function useDesigns(getCanvasJSONForPage: (pageId: string) => string) {
       }
       const updated = await api<Design>("PUT", `/api/designs/${activeIdRef.current}`, {
         canvas_json: firstPageJson,
+        markdown: markdownRef.current,
       });
       setDesigns((prev) => prev.map((d) => (d.id === updated.id ? updated : d)));
-      setActiveDesign(updated);
+      setActiveDesign({ ...updated, markdown: updated.markdown ?? markdownRef.current });
       seenUpdatedAtRef.current = updated.updated_at;
       if (opts?.snapshot !== false) await snapshotVersion("auto");
     } catch (e) {
@@ -252,6 +257,8 @@ export function useDesigns(getCanvasJSONForPage: (pageId: string) => string) {
       setDesigns((prev) => [d, ...prev.filter((x) => x.id !== d.id)]);
       setActiveDesign(full);
       activeIdRef.current = full.id;
+      setMarkdownState(full.markdown ?? "");
+      markdownRef.current = full.markdown ?? "";
       setActiveVersionRev(null);
       setPages(full.pages);
       setActivePageId(full.pages[0]?.id ?? null);
@@ -268,11 +275,14 @@ export function useDesigns(getCanvasJSONForPage: (pageId: string) => string) {
         canvas_json: template.canvas_json,
         width: template.width,
         height: template.height,
+        markdown: template.markdown,
       });
       const full = await api<DesignWithPages>("GET", `/api/designs/${d.id}`);
       setDesigns((prev) => [d, ...prev.filter((x) => x.id !== d.id)]);
       setActiveDesign(full);
       activeIdRef.current = full.id;
+      setMarkdownState(full.markdown ?? "");
+      markdownRef.current = full.markdown ?? "";
       setActiveVersionRev(null);
       setPages(full.pages);
       setActivePageId(full.pages[0]?.id ?? null);
@@ -289,6 +299,8 @@ export function useDesigns(getCanvasJSONForPage: (pageId: string) => string) {
         setActiveDesign(d);
         activeIdRef.current = d.id;
         seenUpdatedAtRef.current = d.updated_at;
+        setMarkdownState(d.markdown ?? "");
+        markdownRef.current = d.markdown ?? "";
         setPages(d.pages);
         if (d.pages.length > 0) {
           setActivePageId(d.pages[0].id);
@@ -583,11 +595,20 @@ export function useDesigns(getCanvasJSONForPage: (pageId: string) => string) {
     saveTimerRef.current = setTimeout(() => saveDesign(), 2000);
   }, [saveDesign]);
 
+  const setMarkdown = useCallback((next: string) => {
+    markdownRef.current = next;
+    setMarkdownState(next);
+    setActiveDesign((prev) => (prev ? { ...prev, markdown: next } : prev));
+    scheduleSave();
+  }, [scheduleSave]);
+
   return {
     designs,
     templates,
     activeDesign,
     setActiveDesign,
+    markdown,
+    setMarkdown,
     activeIdRef,
     loading,
     saving,

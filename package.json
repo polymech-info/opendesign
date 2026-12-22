@@ -34,6 +34,7 @@
     "test:pdf-export": "tsx tests/design/test-pdf-export.ts",
     "test:design-pack": "tsx tests/design/test-design-pack.ts",
     "test:canvas-size": "tsx tests/design/test-canvas-size.ts",
+    "test:mermaid-export": "tsx tests/design/test-mermaid-export.ts",
     "test:canvas-rulers": "tsx tests/design/test-canvas-rulers.ts",
     "test:snap-guides": "tsx tests/design/test-snap-guides.ts",
     "test:rect-pattern": "tsx tests/design/test-rect-pattern.ts",
@@ -51,15 +52,16 @@
     "@rspack/core": "^2.2.3",
     "@rspack/dev-server": "^2.2.1",
     "@tailwindcss/postcss": "^4.3.3",
+    "@tanstack/react-router": "^1.170.36",
     "@types/node": "^22.20.2",
     "@types/webfontloader": "^1.6.38",
-    "@tanstack/react-router": "^1.170.36",
     "concurrently": "^9.2.4",
     "css-loader": "^7.1.5",
     "esbuild": "^0.28.2",
     "fabric": "^7.4.0",
     "hono": "^4.13.7",
     "lucide-preact": "^0.575.0",
+    "mermaid": "^12.4.1",
     "open": "^11.0.3",
     "openai": "^6.49.0",
     "postcss": "^8.5.28",
@@ -96,5 +98,10 @@
     "cli",
     "fabric",
     "graphics"
-  ]
+  ],
+  "dependencies": {
+    "@mdxeditor/editor": "^4.6.5",
+    "@monaco-editor/react": "^4.7.0",
+    "monaco-editor": "^0.58.0"
+  }
 }

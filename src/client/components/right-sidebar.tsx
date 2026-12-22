@@ -44,6 +44,8 @@ import { stackTargetsFromSelection } from "../lib/layer-stack";
 import { alignableSelection } from "../lib/align-objects";
 import { isCroppableImage, readImageCrop, setImageCropOrigin, setImageCropZoom } from "../lib/image-crop";
 import { isElementGroup, isInsideElementGroup, elementDisplayName } from "../lib/element-group";
+import { canvasIsMermaidMode, liveMermaidDirection } from "../lib/diagram-nodes";
+import { MERMAID_DIRECTIONS } from "../../design/mermaid";
 import { isBgImage, pagePhotoSrc } from "../lib/background-image";
 import { CanvasOrientationField } from "./canvas-size-picker";
 import { DesignLengthInput } from "./design-length-input";
@@ -990,6 +992,8 @@ export function RightSidebar() {
     canvasWidth,
     canvasHeight,
     setCanvasSize,
+    setMermaidDirection,
+    layersEpoch,
     activeDesign,
     renameDesign,
     addImageFromClipboard,
@@ -1099,6 +1103,48 @@ export function RightSidebar() {
             height={canvasHeight}
             onSelect={(width, height) => setCanvasSize(width, height)}
           />
+          {canvasIsMermaidMode(canvas) && (
+            <div class="flex flex-col gap-2">
+              <div>
+                <label class="text-[11px] text-fg-muted mb-1 block">Diagram type</label>
+                <div class="w-full bg-surface-card border border-border-mid rounded-md text-xs text-fg-secondary px-2 py-1.5">
+                  Flowchart
+                </div>
+              </div>
+              <div>
+                <label class="text-[11px] text-fg-muted mb-1 block">Direction</label>
+                <div class="grid grid-cols-4 gap-1">
+                  {MERMAID_DIRECTIONS.map((direction) => {
+                    const active = liveMermaidDirection(canvas) === direction;
+                    void layersEpoch;
+                    return (
+                      <button
+                        key={direction}
+                        type="button"
+                        title={
+                          direction === "TD"
+                            ? "Top to down"
+                            : direction === "LR"
+                              ? "Left to right"
+                              : direction === "BT"
+                                ? "Bottom to top"
+                                : "Right to left"
+                        }
+                        class={`py-1.5 rounded-md text-[11px] border cursor-pointer ${
+                          active
+                            ? "border-accent bg-accent/10 text-fg"
+                            : "border-border-dim bg-surface-card text-fg-muted hover:border-accent"
+                        }`}
+                        onClick={() => void setMermaidDirection(direction)}
+                      >
+                        {direction}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
           <BackgroundFillPanel />
           <ImagePickerField
             kind="backgrounds"

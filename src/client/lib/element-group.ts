@@ -9,10 +9,18 @@ export type ElementGroup = fabric.Group & {
   _elementName?: string;
 };
 
+export function isMermaidNode(obj: fabric.FabricObject | null | undefined): boolean {
+  return !!(obj as { _mermaidNode?: boolean } | null | undefined)?._mermaidNode;
+}
+
 export function isElementGroup(obj: fabric.FabricObject | null | undefined): obj is ElementGroup {
   if (!obj || obj instanceof fabric.ActiveSelection) return false;
   if (!(obj instanceof fabric.Group)) return false;
   if (isIconObject(obj)) return false;
+  if (isMermaidNode(obj)) {
+    const tagged = obj as ElementGroup & { _elementSource?: string };
+    return !!(tagged._elementName?.trim() || tagged._elementSource?.trim());
+  }
   return true;
 }
 

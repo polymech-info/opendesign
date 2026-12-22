@@ -6,6 +6,7 @@ import type * as fabric from "fabric";
 import type { LayerItem } from "./hooks/use-canvas";
 import type { IconPick } from "./lib/iconify-icons";
 import type { ShapeKind } from "./lib/shapes";
+import type { MermaidDirection, MermaidShape } from "../design/mermaid";
 
 export type { CanvasSize } from "./lib/canvas-size";
 export { CANVAS_SIZES } from "./lib/canvas-size";
@@ -30,6 +31,8 @@ export interface EditorContextValue {
   // Canvas actions
   addText: (preset: "heading" | "subheading" | "body") => void;
   addShape: (type: ShapeKind) => void;
+  addMermaidNode: (shape: MermaidShape) => void;
+  setMermaidDirection: (direction: MermaidDirection) => Promise<void>;
   addIcon: (pick: IconPick) => Promise<void>;
   replaceSelectedIcon: (pick: IconPick) => Promise<void>;
   addImage: (url: string, opts?: { fit?: number; left?: number; top?: number }) => void | Promise<void>;
@@ -92,6 +95,7 @@ export interface EditorContextValue {
   applyPatchedDocument: (doc: DesignDocument) => Promise<boolean>;
   patchDesignOnCanvas: (doc: DesignDocument, plan: import("../design/apply-plan").CanvasPatchPlan) => Promise<boolean>;
   loadTemplate: (template: Template) => void;
+  applyCanvasJson: (canvasJson: string) => Promise<void>;
   scheduleSave: () => void;
   refreshFromDisk: () => Promise<void>;
   acceptHostRevision: (updatedAt?: string, canvasJson?: string) => void;
@@ -122,6 +126,8 @@ export interface EditorContextValue {
   exportDesignPack: (ids: string[]) => Promise<import("../design/design-pack").DesignPack>;
   importDesignPack: (pack: unknown) => Promise<import("../design/design-pack").DesignPackImportResult>;
   renameDesign: (id: string, name: string) => Promise<void>;
+  markdown: string;
+  setMarkdown: (next: string) => void;
   saving: boolean;
   diskReloadEpoch: number;
   diskNotice: string | null;

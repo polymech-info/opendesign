@@ -50,6 +50,23 @@ import {
 } from "../lib/copy-objects";
 import { mirrorPose } from "../lib/mirror";
 import { installSnapGuides, sceneBounds } from "../lib/snap-guides";
+import {
+  canvasLooksLikeDiagram,
+  createMermaidNodeObject,
+  installDiagramCanvas,
+  paletteMermaidShape,
+  readLiveCanvasMermaid,
+  tagLibraryElementAsDiagramNode,
+  writeLiveCanvasMermaid,
+} from "../lib/diagram-nodes";
+import {
+  attachCanvasMermaidSettings,
+  mermaidFromCanvasJson,
+  serializeMermaidFlowchart,
+  type MermaidDirection,
+  type MermaidShape,
+} from "../../design/mermaid";
+import { canvasJsonFromMermaidLayout } from "../lib/mermaid-layout";
 import { installTextEditScrollLock } from "../lib/fabric-text-edit";
 import {
   applyImageCropTransfer,
@@ -237,7 +254,9 @@ export function useCanvasState() {
   }, []);
 
   const canvasHistoryJSON = useCallback((canvas: fabric.Canvas) => {
-    const raw = JSON.stringify(canvas.toJSON([...FABRIC_EXTRA_PROPS]));
+    let raw = JSON.stringify(canvas.toJSON([...FABRIC_EXTRA_PROPS]));
+    const mermaid = readLiveCanvasMermaid(canvas);
+    if (mermaid) raw = attachCanvasMermaidSettings(raw, mermaid);
     const doc = getActiveDocument();
     return doc ? attachDesignDocument(raw, doc) : raw;
   }, []);
@@ -374,6 +393,7 @@ export function useCanvasState() {
       }
     });
     installSnapGuides(canvas);
+    installDiagramCanvas(canvas);
     installTextEditScrollLock(canvas);
     installImageCropGestures(canvas, () => saveHistory(pageId));
 
@@ -506,13 +526,42 @@ export function useCanvasState() {
     (type: ShapeKind) => {
       const canvas = getActiveCanvas();
       if (!canvas) return;
+      const mermaidShape = canvasLooksLikeDiagram(canvas) ? paletteMermaidShape(type) : null;
+      if (mermaidShape) {
+        if (!readLiveCanvasMermaid(canvas)) writeLiveCanvasMermaid(canvas, { type: "flowchart", direction: "TD" });
+        void createMermaidNodeObject(canvas, mermaidShape, canvasWidth, canvasHeight).then((node) => {
+          if (!node) return;
+          canvas.add(node);
+          canvas.setActiveObject(node);
+          canvas.requestRenderAll();
+        });
+        return;
+      }
       const obj = createShapeObject(type, canvasWidth, canvasHeight);
       if (!obj) return;
+      if (!type.startsWith("connector") && type !== "line" && !type.startsWith("balloon")) {
+        (obj as { _shapeKind?: string })._shapeKind = type;
+      }
       canvas.add(obj);
       canvas.setActiveObject(obj);
       canvas.requestRenderAll();
     },
     [getActiveCanvas, canvasWidth, canvasHeight]
+  );
+
+  const addMermaidNode = useCallback(
+    (shape: MermaidShape) => {
+      const canvas = getActiveCanvas();
+      if (!canvas) return;
+      if (!readLiveCanvasMermaid(canvas)) writeLiveCanvasMermaid(canvas, { type: "flowchart", direction: "TD" });
+      void createMermaidNodeObject(canvas, shape, canvasWidth, canvasHeight).then((node) => {
+        if (!node) return;
+        canvas.add(node);
+        canvas.setActiveObject(node);
+        canvas.requestRenderAll();
+      });
+    },
+    [getActiveCanvas, canvasWidth, canvasHeight],
   );
 
   const placeIconObject = useCallback(
@@ -1149,6 +1198,10 @@ export function useCanvasState() {
       } else if (name) {
         (obj as { _elementName?: string })._elementName = name;
       }
+      if (canvasLooksLikeDiagram(canvas)) {
+        if (!readLiveCanvasMermaid(canvas)) writeLiveCanvasMermaid(canvas, { type: "flowchart", direction: "TD" });
+        tagLibraryElementAsDiagramNode(obj);
+      }
       retargetCloneTree(obj, canvas);
       const restoreDeep = (node: fabric.FabricObject) => {
         ensureStyleRenderer(node);
@@ -1490,6 +1543,49 @@ export function useCanvasState() {
       return true;
     },
     [getActiveCanvas, canvasHistoryJSON, saveHistory, canvasWidth, canvasHeight],
+  );
+
+  const applyCanvasJson = useCallback(
+    async (canvasJson: string) => {
+      const canvas = getActiveCanvas();
+      const pageId = activeCanvasIdRef.current;
+      if (!canvas || !pageId) return;
+      isRestoringRef.current.add(pageId);
+      try {
+        await loadFabricJSON(canvas, canvasJson);
+        canvas.getObjects().forEach((o) => {
+          if (!(o as { _layerId?: string })._layerId) {
+            (o as { _layerId?: string })._layerId = crypto.randomUUID();
+          }
+        });
+        canvas.requestRenderAll();
+        setActiveDocument(documentFromCanvasJson(canvasJson));
+        historyMapRef.current.set(pageId, {
+          entries: [canvasHistoryJSON(canvas)],
+          index: 0,
+        });
+        updateUndoRedoState(pageId);
+        setLayersEpoch((n) => n + 1);
+      } finally {
+        isRestoringRef.current.delete(pageId);
+      }
+      saveHistory(pageId);
+    },
+    [getActiveCanvas, canvasHistoryJSON, saveHistory, updateUndoRedoState],
+  );
+
+  const setMermaidDirection = useCallback(
+    async (direction: MermaidDirection) => {
+      const canvas = getActiveCanvas();
+      if (!canvas) return;
+      const json = canvasHistoryJSON(canvas);
+      const { graph } = mermaidFromCanvasJson(json);
+      graph.direction = direction;
+      writeLiveCanvasMermaid(canvas, { type: "flowchart", direction });
+      const source = serializeMermaidFlowchart(graph);
+      await applyCanvasJson(await canvasJsonFromMermaidLayout(source, { width: canvasWidth, height: canvasHeight }));
+    },
+    [getActiveCanvas, canvasHistoryJSON, applyCanvasJson, canvasWidth, canvasHeight],
   );
 
   const loadTemplate = useCallback(
@@ -1849,6 +1945,8 @@ export function useCanvasState() {
     setFitScale,
     addText,
     addShape,
+    addMermaidNode,
+    setMermaidDirection,
     addIcon,
     replaceSelectedIcon,
     addImage,
@@ -1892,6 +1990,7 @@ export function useCanvasState() {
     applyPatchedDocument,
     patchDesignOnCanvas,
     loadTemplate,
+    applyCanvasJson,
     layersEpoch,
     getLayers,
     selectLayer,
