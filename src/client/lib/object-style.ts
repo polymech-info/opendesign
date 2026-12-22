@@ -34,6 +34,7 @@ import {
   type BalloonSpec,
   type ConnectorSpec,
 } from "./connectors";
+import { applyDiagramPartLabel } from "./diagram-nodes";
 
 export type CopiedShadow = {
   color: string;
@@ -436,6 +437,10 @@ export function applyObjectPatch(obj: fabric.FabricObject, props: Record<string,
     const taken = collectIds(obj.canvas ?? undefined, obj);
     const value = String(next._id ?? "").trim();
     next._id = value ? uniqueIfTaken(value, taken) : nextUnique(objectKindSlug(obj), taken);
+  }
+  if ("_mermaidLabel" in next) {
+    applyDiagramPartLabel(obj, String(next._mermaidLabel ?? ""));
+    delete next._mermaidLabel;
   }
   obj.set(next as Partial<fabric.FabricObject>);
   if (

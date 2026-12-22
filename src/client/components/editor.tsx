@@ -1,4 +1,4 @@
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { CanvasArea } from "./canvas-area";
 import { Toolbar } from "./toolbar";
 import { LeftSidebar } from "./left-sidebar";
@@ -9,8 +9,11 @@ import { MarkdownPane } from "./markdown-pane";
 import { acceptFileDrag } from "../lib/file-drop";
 import { canvasJsonFromMermaidLayout } from "../lib/mermaid-layout";
 import { useEditor } from "../context";
-import { bindFencePage, defaultMarkdown, replaceMermaidFence } from "../../design/markdown-doc";
-import { isFlowchartMermaid, mermaidFromCanvasJson } from "../../design/mermaid";
+import { bindFencePage, defaultMarkdown, listMermaidFences, replaceMermaidFence } from "../../design/markdown-doc";
+import { canvasSizeForMermaidJson, isCanvasEditableMermaid, isSequenceMermaid } from "../../design/mermaid";
+import { mermaidFromCanvasJson } from "../../design/mermaid-canvas";
+import { designIsMermaidSurface } from "../lib/mermaid-surface";
+import { canvasScroller } from "../lib/canvas-viewport";
 
 export function Editor() {
   const [leftPanelOpen, setLeftPanelOpen] = useState(true);
@@ -28,7 +31,20 @@ export function Editor() {
     canvasWidth,
     canvasHeight,
     scheduleSave,
+    acceptHostRevision,
+    setCanvasSize,
+    canvas,
+    pages,
   } = useEditor();
+  const mermaidMode = designIsMermaidSurface({
+    canvas,
+    canvasJson: pages.find((page) => page.id === activePageId)?.canvas_json ?? pages[0]?.canvas_json,
+    markdown,
+  });
+  const markdownRef = useRef(markdown);
+  markdownRef.current = markdown;
+  const editingFenceRef = useRef(editingFence);
+  editingFenceRef.current = editingFence;
 
   useEffect(() => {
     const allow = (e: DragEvent) => {
@@ -54,19 +70,23 @@ export function Editor() {
   };
 
   const editFenceOnCanvas = (index: number, source: string) => {
-    if (!isFlowchartMermaid(source)) return;
+    if (!isCanvasEditableMermaid(source)) return;
     void (async () => {
-      const json = await canvasJsonFromMermaidLayout(source, {
-        width: canvasWidth || 1600,
-        height: canvasHeight || 900,
-      });
+      setView("canvas");
+      await new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
+      const scroller = canvasScroller();
+      const width = Math.max(320, Math.floor((scroller?.clientWidth || canvasWidth || 960) - 24));
+      const height = Math.max(240, Math.floor((scroller?.clientHeight || canvasHeight || 640) - 24));
+      const json = await canvasJsonFromMermaidLayout(source, { width, height });
+      const needed = canvasSizeForMermaidJson(json, { width, height });
+      if (needed.width !== canvasWidth || needed.height !== canvasHeight) setCanvasSize(needed.width, needed.height);
       await applyCanvasJson(json);
+      acceptHostRevision(undefined, json);
       scheduleSave();
       if (activePageId) {
-        setMarkdown(bindFencePage(markdown || defaultMarkdown(activeDesign?.name || ""), index, activePageId));
+        setMarkdown(bindFencePage(markdownRef.current || defaultMarkdown(activeDesign?.name || ""), index, activePageId));
       }
       setEditingFence(index);
-      setView("canvas");
     })();
   };
 
@@ -77,7 +97,13 @@ export function Editor() {
     }
     const json = getCanvasJSONForPage(activePageId);
     const { source } = mermaidFromCanvasJson(json);
-    setMarkdown(replaceMermaidFence(markdown, editingFence, source, activePageId));
+    const current = markdownRef.current;
+    const fence = listMermaidFences(current)[editingFence];
+    if (fence && isSequenceMermaid(fence.source) !== isSequenceMermaid(source)) {
+      return;
+    }
+    setMarkdown(replaceMermaidFence(current, editingFence, source, activePageId));
+    acceptHostRevision(undefined, json);
     setEditingFence(null);
     setView("document");
     scheduleSave();
@@ -116,7 +142,7 @@ export function Editor() {
               </div>
             )}
             <CanvasArea />
-            <PagesBar />
+            {!mermaidMode && <PagesBar />}
           </div>
         </div>
         <div class={`flex h-full min-h-0 shrink-0 ${rightPanelOpen && view === "canvas" ? "" : "hidden"}`}>

@@ -84,6 +84,7 @@ export function ArtboardFrame({
   onMoveLine,
   onRemoveLine,
   title,
+  compact,
   children,
 }: {
   pageId: string;
@@ -103,6 +104,7 @@ export function ArtboardFrame({
   onMoveLine: (id: string, at: number) => void;
   onRemoveLine: (id: string) => void;
   title: ComponentChildren;
+  compact?: boolean;
   children: ComponentChildren;
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
@@ -234,7 +236,7 @@ export function ArtboardFrame({
     <div
       ref={rootRef}
       data-page-id={pageId}
-      class="mb-10"
+      class={compact ? "mb-0" : "mb-10"}
       style={{ width: screenW + gutter }}
     >
       <div style={{ marginLeft: gutter, width: screenW }}>{title}</div>

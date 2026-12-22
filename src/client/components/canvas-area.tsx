@@ -34,6 +34,8 @@ import {
   revealPageInScroller,
   zoomIsAtFit,
 } from "../lib/canvas-viewport";
+import { designIsMermaidSurface } from "../lib/mermaid-surface";
+import { DiagramInsertLayer } from "./diagram-insert-layer";
 
 function readRulerTheme(): Omit<RulerPaint, "fonts"> {
   const s = getComputedStyle(document.documentElement);
@@ -68,8 +70,8 @@ function useRulerPaint(): RulerPaint {
 export function CanvasArea() {
   const {
     pages, activePageId, setActiveCanvas, canvas, selectedObject, selectionEpoch, canvasWidth, canvasHeight,
-    zoom, fitScale, setZoomRaw, setFitScale, addPage, duplicatePage, deletePage, renamePage,
-    scheduleSave, diskReloadEpoch,
+    zoom, fitScale, setZoomRaw, setFitScale, setCanvasSize, addPage, duplicatePage, deletePage, renamePage,
+    scheduleSave, diskReloadEpoch, markdown, layersEpoch,
     addDroppedImages,
     readImageDropTarget,
     openContextMenuAt,
@@ -86,8 +88,16 @@ export function CanvasArea() {
   } | null>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
   const rulerPaint = useRulerPaint();
+  const activePage = pages.find((page) => page.id === activePageId) ?? pages[0];
+  const mermaidMode = designIsMermaidSurface({
+    canvas,
+    canvasJson: activePage?.canvas_json,
+    markdown,
+  });
   const [showRulers, setShowRulers] = useState(true);
   const [showLines, setShowLines] = useState(true);
+  const rulersOn = showRulers && !mermaidMode;
+  const linesOn = showLines && !mermaidMode;
   const [unit, setUnit] = useState<MeasureUnit>("px");
   useEffect(() => {
     publishMeasureUnit(unit);
@@ -107,9 +117,9 @@ export function CanvasArea() {
   const renameRef = useRef<HTMLInputElement>(null);
   const fitScaleRef = useRef(0);
   const zoomRef = useRef(zoom);
-  const showRulersRef = useRef(showRulers);
+  const showRulersRef = useRef(rulersOn);
   const applyFitRef = useRef<(seedZoom: boolean) => void>(() => {});
-  showRulersRef.current = showRulers;
+  showRulersRef.current = rulersOn;
   const revealAfterFitRef = useRef(false);
   const pagesRef = useRef(pages);
   const sizeRef = useRef({ canvasWidth, canvasHeight, activePageId });
@@ -142,10 +152,11 @@ export function CanvasArea() {
         setFitScale(fit);
       }
       if (seedZoom) {
-        if (sized) setZoomRaw(fit);
+        if (sized && !mermaidMode) setZoomRaw(fit);
         return;
       }
       if (!fitChanged) return;
+      if (mermaidMode) return;
       const atFit = prevFit < 0.05 || zoomIsAtFit(zoomRef.current, prevFit || fit);
       if (atFit) {
         revealAfterFitRef.current = true;
@@ -165,11 +176,44 @@ export function CanvasArea() {
       obs.disconnect();
       if (raf) cancelAnimationFrame(raf);
     };
-  }, [canvasWidth, canvasHeight, setFitScale, setZoomRaw]);
+  }, [canvasWidth, canvasHeight, mermaidMode, setFitScale, setZoomRaw]);
 
   useEffect(() => {
     applyFitRef.current(false);
-  }, [showRulers]);
+  }, [rulersOn]);
+
+  useEffect(() => {
+    if (!mermaidMode) return;
+    const wrapper = wrapperRef.current;
+    if (!wrapper) return;
+    let raf = 0;
+    const apply = () => {
+      raf = 0;
+      if (wrapper.clientWidth < 40 || wrapper.clientHeight < 40) return;
+      const width = Math.max(320, Math.floor(wrapper.clientWidth - 24));
+      const height = Math.max(240, Math.floor(wrapper.clientHeight - 24));
+      if (canvasWidth < width || canvasHeight < height) {
+        setCanvasSize(Math.max(canvasWidth, width), Math.max(canvasHeight, height));
+      }
+      setFitScale(1);
+    };
+    apply();
+    const obs = new ResizeObserver(() => {
+      if (raf) return;
+      raf = requestAnimationFrame(apply);
+    });
+    obs.observe(wrapper);
+    return () => {
+      obs.disconnect();
+      if (raf) cancelAnimationFrame(raf);
+    };
+  }, [mermaidMode, canvas, canvasWidth, canvasHeight, setCanvasSize, setFitScale]);
+
+  useEffect(() => {
+    if (!mermaidMode) return;
+    setFitScale(1);
+    setZoomRaw(1);
+  }, [mermaidMode, setFitScale, setZoomRaw]);
 
   useEffect(() => {
     if (!revealAfterFitRef.current) return;
@@ -335,10 +379,10 @@ export function CanvasArea() {
   }, [pages, diskReloadEpoch]);
 
   useEffect(() => {
-    const lines = showLines && activePageId ? linesByPage[activePageId] ?? [] : [];
+    const lines = linesOn && activePageId ? linesByPage[activePageId] ?? [] : [];
     publishConstructionSnap(lines);
     return () => publishConstructionSnap([]);
-  }, [showLines, activePageId, linesByPage]);
+  }, [linesOn, activePageId, linesByPage]);
 
   useEffect(() => {
     if (!canvas) return;
@@ -470,15 +514,15 @@ export function CanvasArea() {
       class="flex-1 overflow-auto bg-surface"
     >
       <div
-        class="flex flex-col items-center"
+        class={`flex flex-col ${mermaidMode ? "items-start" : "items-center"}`}
         style={{
           minWidth: "100%",
           minHeight: "100%",
-          padding: "40px 40px 80px",
+          padding: mermaidMode ? "12px" : "40px 40px 80px",
           boxSizing: "border-box",
         }}
       >
-        {pages.map((page) => (
+        {(mermaidMode ? pages.filter((page) => page.id === (activePageId || pages[0]?.id)) : pages).map((page) => (
           <ArtboardFrame
             key={page.id}
             pageId={page.id}
@@ -487,8 +531,9 @@ export function CanvasArea() {
             zoom={zoom}
             unit={unit}
             paint={rulerPaint}
-            showRulers={showRulers}
-            showLines={showLines}
+            showRulers={rulersOn}
+            showLines={linesOn}
+            compact={mermaidMode}
             lines={linesByPage[page.id] ?? []}
             selectedLineId={selectedLineId}
             markedLineIds={markedLineIds}
@@ -502,6 +547,7 @@ export function CanvasArea() {
             onMoveLine={(id, at) => moveLine(page.id, id, at)}
             onRemoveLine={(id) => removeLine(page.id, id)}
             title={
+            mermaidMode ? null : (
             <div
               class="group/header flex items-center justify-between py-1.5"
               style={{ width: pageW, height: 32 }}
@@ -556,6 +602,7 @@ export function CanvasArea() {
                 )}
               </div>
             </div>
+            )
             }
           >
             <div class="relative overflow-hidden" style={{ width: pageW, height: pageH }}>
@@ -597,6 +644,7 @@ export function CanvasArea() {
           </ArtboardFrame>
         ))}
 
+        {!mermaidMode && (
         <button
           class="flex items-center gap-1.5 px-4 py-2 rounded-lg border-2 border-dashed border-border-mid bg-transparent cursor-pointer text-xs text-fg-muted font-medium transition-all hover:border-accent hover:text-accent hover:bg-accent/5"
           onClick={() => addPage()}
@@ -604,8 +652,10 @@ export function CanvasArea() {
           <Plus size={14} />
           Add page
         </button>
+        )}
       </div>
     </div>
+    {!mermaidMode && (
     <CanvasViewBar
       showRulers={showRulers}
       showLines={showLines}
@@ -643,6 +693,8 @@ export function CanvasArea() {
       onToggleRulers={() => setShowRulers((open) => !open)}
       onToggleLines={() => setShowLines((open) => !open)}
     />
+    )}
+    {mermaidMode ? <DiagramInsertLayer /> : null}
     {patternObjects && patternMode === "pattern" && (
       <RectPatternDialog
         objects={patternObjects}

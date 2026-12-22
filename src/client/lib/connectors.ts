@@ -1,6 +1,6 @@
 import * as fabric from "fabric";
-import { connectorNodeHit, snapConnectorToDiagramNodes } from "./diagram-snap";
-import { clearSnapGuides, snapScenePoint, type ScenePoint } from "./snap-guides";
+import { borderPointToward, connectorNodeHit, snapConnectorToDiagramNodes } from "./diagram-snap";
+import { clearSnapGuides, sceneBounds, snapScenePoint, type ScenePoint } from "./snap-guides";
 
 export type ConnectorKind = "line" | "arrow" | "elbow" | "curve";
 export type BalloonKind = "speech" | "thought";
@@ -170,12 +170,17 @@ export function buildConnectorPath(spec: ConnectorSpec, strokeWidth = 3): string
   let shaftEnd = spec.end;
   let headFromStart = mid ?? spec.end;
   let headFromEnd = mid ?? spec.start;
+  const distinctFrom = (tip: ScenePoint, candidates: ScenePoint[]) => {
+    for (const point of candidates) {
+      if (Math.hypot(point.x - tip.x, point.y - tip.y) > 0.5) return point;
+    }
+    return candidates[0] || tip;
+  };
   if (spec.kind === "curve" && mid) {
     shaftStart = shorten(mid, spec.start, startCut);
     shaftEnd = shorten(mid, spec.end, endCut);
-    headFromStart = mid;
-    headFromEnd = mid;
-    // Retrace so fill (used by heads) cannot close the curve into a lobe.
+    headFromStart = distinctFrom(spec.start, [mid, spec.end]);
+    headFromEnd = distinctFrom(spec.end, [mid, spec.start]);
     const shaft = `M ${shaftStart.x} ${shaftStart.y} Q ${mid.x} ${mid.y} ${shaftEnd.x} ${shaftEnd.y} Q ${mid.x} ${mid.y} ${shaftStart.x} ${shaftStart.y}`;
     return [
       shaft,
@@ -188,20 +193,20 @@ export function buildConnectorPath(spec: ConnectorSpec, strokeWidth = 3): string
   if (spec.kind === "elbow" && mid) {
     shaftStart = shorten(mid, spec.start, startCut);
     shaftEnd = shorten(mid, spec.end, endCut);
-    // SVG/Fabric fill auto-closes open subpaths. Retrace A-mid-B-mid-A so the
-    // elbow stays a line instead of a filled triangle.
+    const startFrom = distinctFrom(spec.start, [mid, spec.end]);
+    const endFrom = distinctFrom(spec.end, [mid, spec.start]);
     const shaft = `M ${shaftStart.x} ${shaftStart.y} L ${mid.x} ${mid.y} L ${shaftEnd.x} ${shaftEnd.y} L ${mid.x} ${mid.y} L ${shaftStart.x} ${shaftStart.y}`;
     return [
       shaft,
-      buildHeadPath(spec.start, mid, spec.startHead, size),
-      buildHeadPath(spec.end, mid, spec.endHead, size),
+      buildHeadPath(spec.start, startFrom, spec.startHead, size),
+      buildHeadPath(spec.end, endFrom, spec.endHead, size),
     ]
       .filter(Boolean)
       .join(" ");
   }
   shaftStart = shorten(spec.end, spec.start, startCut);
   shaftEnd = shorten(spec.start, spec.end, endCut);
-  const shaft = `M ${shaftStart.x} ${shaftStart.y} L ${shaftEnd.x} ${shaftEnd.y} L ${shaftStart.x} ${shaftStart.y}`;
+  const shaft = `M ${shaftStart.x} ${shaftStart.y} L ${shaftEnd.x} ${shaftEnd.y}`;
   return [
     shaft,
     buildHeadPath(spec.start, spec.end, spec.startHead, size),
@@ -340,9 +345,20 @@ export function bindConnectorEnds(canvas: fabric.Canvas, connector: fabric.Fabri
   if (!isConnectorObject(connector)) return;
   const spec = readConnector(connector);
   if (!spec) return;
-  const tagged = connector as ConnectorObject & { _from?: string; _to?: string };
-  tagged._from = connectorNodeHit(canvas, connector, spec.start) || undefined;
-  tagged._to = connectorNodeHit(canvas, connector, spec.end) || undefined;
+  const tagged = connector as ConnectorObject & {
+    _from?: string;
+    _to?: string;
+    _pendingFrom?: string;
+    _pendingTo?: string;
+  };
+  tagged._from = tagged._pendingFrom !== undefined
+    ? tagged._pendingFrom || undefined
+    : tagged._from || connectorNodeHit(canvas, connector, spec.start) || undefined;
+  tagged._to = tagged._pendingTo !== undefined
+    ? tagged._pendingTo || undefined
+    : tagged._to || connectorNodeHit(canvas, connector, spec.end) || undefined;
+  tagged._pendingFrom = undefined;
+  tagged._pendingTo = undefined;
 }
 
 export function moveBoundConnectors(canvas: fabric.Canvas, id: string, dx: number, dy: number) {
@@ -350,11 +366,34 @@ export function moveBoundConnectors(canvas: fabric.Canvas, id: string, dx: numbe
   for (const obj of canvas.getObjects()) {
     if (!isConnectorObject(obj)) continue;
     const tagged = obj as ConnectorObject & { _from?: string; _to?: string };
+    if (tagged._from !== id && tagged._to !== id) continue;
     const spec = readConnector(obj);
     if (!spec) continue;
     const patch: { start?: ScenePoint; end?: ScenePoint } = {};
     if (tagged._from === id) patch.start = { x: spec.start.x + dx, y: spec.start.y + dy };
     if (tagged._to === id) patch.end = { x: spec.end.x + dx, y: spec.end.y + dy };
+    if (patch.start || patch.end) applyConnectorPatch(obj, patch);
+  }
+}
+
+export function syncConnectorsBoundTo(canvas: fabric.Canvas, id: string) {
+  const node = canvas.getObjects().find((obj) => {
+    const tagged = obj as { _id?: string; _elementName?: string };
+    return (tagged._id || tagged._elementName || "") === id;
+  });
+  if (!node) {
+    return;
+  }
+  const box = sceneBounds(node);
+  for (const obj of canvas.getObjects()) {
+    if (!isConnectorObject(obj)) continue;
+    const tagged = obj as ConnectorObject & { _from?: string; _to?: string };
+    if (tagged._from !== id && tagged._to !== id) continue;
+    const spec = readConnector(obj);
+    if (!spec) continue;
+    const patch: { start?: ScenePoint; end?: ScenePoint } = {};
+    if (tagged._from === id) patch.start = borderPointToward(box, spec.start, spec.end);
+    if (tagged._to === id) patch.end = borderPointToward(box, spec.end, spec.start);
     if (patch.start || patch.end) applyConnectorPatch(obj, patch);
   }
 }
@@ -456,6 +495,7 @@ function connectorStyle(spec: ConnectorSpec, width = 3, color = STROKE) {
     lockScalingY: true,
     lockRotation: true,
     lockScalingFlip: true,
+    perPixelTargetFind: true,
   };
 }
 
@@ -479,6 +519,9 @@ function applyConnectorGeometry(obj: fabric.Path, spec: ConnectorSpec) {
   obj.set({
     ...connectorStyle(clean, obj.strokeWidth || 3, String(obj.stroke || STROKE)),
     padding: 0,
+    hasBorders: false,
+    hasControls: true,
+    perPixelTargetFind: true,
   });
   hideDefaultHandles(obj);
   obj.setCoords();
@@ -505,6 +548,7 @@ function hideDefaultHandles(obj: fabric.FabricObject) {
 
 function installConnectorControls(obj: fabric.Path) {
   hideDefaultHandles(obj);
+  obj.set({ hasBorders: false, hasControls: true, padding: 0, perPixelTargetFind: true });
   obj.controls = {
     ...obj.controls,
     start: pointControl("start", "#ffffff"),
@@ -545,12 +589,19 @@ function pointControl(key: "start" | "end" | "mid" | "tail", fill: string) {
       const canvas = target.canvas;
       let next = { x, y };
       if (canvas) next = snapScenePoint(canvas, next, target, eventData);
-      if (canvas && (key === "start" || key === "end")) {
+      const tagged = target as ConnectorObject & { _from?: string; _to?: string; _pendingFrom?: string; _pendingTo?: string };
+      if (canvas && (key === "start" || key === "end") && !(eventData as MouseEvent | undefined)?.altKey) {
         const spec = readConnector(target);
         const from = key === "start" ? spec?.end : spec?.start;
         const nodeHit = snapConnectorToDiagramNodes(canvas, next, target, from);
-        if (nodeHit) next = nodeHit.point;
-      }
+        if (nodeHit) {
+          next = nodeHit.point;
+          if (key === "start") tagged._pendingFrom = nodeHit.nodeId;
+          else tagged._pendingTo = nodeHit.nodeId;
+        } else if (key === "start") tagged._pendingFrom = "";
+        else tagged._pendingTo = "";
+      } else if (key === "start") tagged._pendingFrom = "";
+      else if (key === "end") tagged._pendingTo = "";
       moveMarkupPoint(target, key, next);
       canvas?.requestRenderAll();
       return true;
@@ -712,9 +763,10 @@ export function syncConnectorLabel(connector: fabric.FabricObject) {
       top: mid.y - 10,
       width,
       text,
-      selectable: false,
-      evented: false,
+      selectable: true,
+      evented: true,
     });
+    (existing as EdgeLabelObject & { _mermaidLabel?: string })._mermaidLabel = text;
     existing.setCoords();
     return;
   }
@@ -730,11 +782,12 @@ export function syncConnectorLabel(connector: fabric.FabricObject) {
     fill: "#334155",
     textAlign: "center",
     backgroundColor: "#f8fafc",
-    selectable: false,
-    evented: false,
+    selectable: true,
+    evented: true,
   });
   (label as EdgeLabelObject)._edgeLabelFor = edgeId;
-  (label as EdgeLabelObject & { _id?: string })._id = `${edgeId}_label`;
+  (label as EdgeLabelObject & { _id?: string; _mermaidLabel?: string })._id = `${edgeId}_label`;
+  (label as EdgeLabelObject & { _mermaidLabel?: string })._mermaidLabel = text;
   canvas.add(label);
 }
 

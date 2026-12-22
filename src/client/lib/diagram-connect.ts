@@ -1,5 +1,6 @@
 import * as fabric from "fabric";
 import { applyConnectorPatch, bindConnectorEnds, createConnector } from "./connectors";
+import { DIAGRAM_CONNECT_MISS_EVENT, type DiagramConnectMiss } from "./diagram-insert";
 import { canvasLooksLikeDiagram, diagramNodeId, snapConnectorToDiagramNodes } from "./diagram-snap";
 import { canvasDisplayScale, sceneBounds, type ScenePoint } from "./snap-guides";
 
@@ -47,6 +48,10 @@ function nodeHandles(obj: fabric.FabricObject): NodeHandle[] {
 
 function diagramNodes(canvas: fabric.Canvas): fabric.FabricObject[] {
   return canvas.getObjects().filter((obj) => (obj as { _mermaidNode?: boolean })._mermaidNode === true && obj.visible !== false);
+}
+
+export function diagramConnectHandleAt(canvas: fabric.Canvas, point: ScenePoint): boolean {
+  return !!hitHandle(canvas, point);
 }
 
 function hitHandle(canvas: fabric.Canvas, point: ScenePoint): NodeHandle | null {
@@ -120,7 +125,7 @@ export function installDiagramConnect(canvas: fabric.Canvas) {
     if (!locked) return;
     locked.obj.set({ lockMovementX: locked.x, lockMovementY: locked.y });
     locked = null;
-    canvas.selection = true;
+    canvas.selection = false;
     canvas.skipTargetFind = false;
   };
 
@@ -179,6 +184,18 @@ export function installDiagramConnect(canvas: fabric.Canvas) {
     drag = null;
     unlock();
     if (!snapped || snapped.nodeId === from.id) {
+      const dist = Math.hypot(point.x - from.point.x, point.y - from.point.y);
+      const mouse = event.e as MouseEvent | undefined;
+      if (dist >= 16 && mouse && typeof mouse.clientX === "number") {
+        const detail: DiagramConnectMiss = {
+          fromId: from.id,
+          fromPoint: from.point,
+          drop: point,
+          clientX: mouse.clientX,
+          clientY: mouse.clientY,
+        };
+        window.dispatchEvent(new CustomEvent(DIAGRAM_CONNECT_MISS_EVENT, { detail }));
+      }
       canvas.requestRenderAll();
       return;
     }

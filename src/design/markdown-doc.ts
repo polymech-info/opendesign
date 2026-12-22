@@ -1,4 +1,5 @@
-import { defaultFlowchartSource, looksLikeDiagramCanvas, mermaidFence, mermaidFromCanvasJson } from "./mermaid";
+import { defaultFlowchartSource, looksLikeDiagramCanvas, mermaidFence } from "./mermaid";
+import { mermaidFromCanvasJson } from "./mermaid-canvas";
 
 export type MermaidFence = {
   index: number;
@@ -64,6 +65,14 @@ export function replaceMermaidFence(markdown: string, index: number, source: str
 export function insertMermaidFence(markdown: string, source = defaultFlowchartSource(), pageId?: string): string {
   const base = markdown.trimEnd();
   return `${base}${base ? "\n\n" : ""}${mermaidFence(source, pageId)}\n`;
+}
+
+export function duplicateMermaidFence(markdown: string, index: number): string {
+  const fences = listMermaidFences(markdown);
+  const fence = fences[index];
+  if (!fence) return markdown;
+  const copy = mermaidFence(fence.source);
+  return `${markdown.slice(0, fence.end)}\n\n${copy}${markdown.slice(fence.end)}`;
 }
 
 export function bindFencePage(markdown: string, index: number, pageId: string): string {

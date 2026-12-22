@@ -35,6 +35,7 @@ import { ThemeToggle } from "./theme-toggle";
 import { editorHref } from "../lib/editor-path";
 import { useRoutePanel } from "../hooks/use-app-navigate";
 import { githubMarkdown } from "../../design/markdown-doc";
+import { designIsMermaidSurface } from "../lib/mermaid-surface";
 
 function panelBtnClass(open: boolean) {
   return `p-1.5 rounded-md border-none cursor-pointer transition-all ${
@@ -92,6 +93,7 @@ export function Toolbar({
     renameDesign,
     navigate,
     canvas,
+    activePageId,
     selectedObject,
     selectionEpoch,
     groupSelected,
@@ -124,6 +126,11 @@ export function Toolbar({
     (s) => s.width === canvasWidth && s.height === canvasHeight
   );
   const sizeLabel = currentSize ? currentSize.label : `${canvasWidth} x ${canvasHeight}`;
+  const mermaidMode = designIsMermaidSurface({
+    canvas,
+    canvasJson: pages.find((page) => page.id === activePageId)?.canvas_json ?? pages[0]?.canvas_json,
+    markdown,
+  });
   const zoomPct = Math.round((zoom / (fitScale || 1)) * 100);
   const viewW = Math.max(1, Math.round(canvasWidth * zoom));
   const viewH = Math.max(1, Math.round(canvasHeight * zoom));
@@ -320,6 +327,7 @@ export function Toolbar({
           </span>
         ) : null}
 
+        {!mermaidMode && (
         <div class="relative shrink-0">
           <button
             class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium text-fg-muted bg-surface-muted border border-border-mid cursor-pointer hover:text-fg hover:border-border-mid transition-all whitespace-nowrap"
@@ -355,6 +363,7 @@ export function Toolbar({
             </>
           )}
         </div>
+        )}
       </div>
 
       {/* Center: Undo / Redo / Group */}
@@ -437,9 +446,9 @@ export function Toolbar({
             </button>
             <span
               class="text-[11px] text-fg-muted font-mono text-center whitespace-nowrap min-w-10 px-0.5"
-              title={`Artboard ${canvasWidth} × ${canvasHeight} at ${zoomPct}%`}
+              title={mermaidMode ? `Diagram at ${zoomPct}%` : `Artboard ${canvasWidth} × ${canvasHeight} at ${zoomPct}%`}
             >
-              {zoomPct}% ({viewW} × {viewH})
+              {mermaidMode ? `${zoomPct}%` : `${zoomPct}% (${viewW} × ${viewH})`}
             </span>
             <button
               class="p-1.5 rounded-md text-fg-muted bg-transparent border-none cursor-pointer transition-all hover:bg-surface-hover hover:text-fg"

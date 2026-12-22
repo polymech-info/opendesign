@@ -6,7 +6,7 @@ import { restoreObjectGradients } from "./gradient";
 import { restoreMarkupObjects } from "./connectors";
 import { restoreElementGroups } from "./element-group";
 import { promoteDiagramLibraryNodes } from "./diagram-snap";
-import { restoreLiveCanvasMermaid } from "./diagram-nodes";
+import { applyMermaidNodeLabel, readMermaidNodeLabel, restoreDiagramParts, restoreLiveCanvasMermaid } from "./diagram-nodes";
 
 function restoreMermaidNodes(root: fabric.StaticCanvas | fabric.Canvas) {
   for (const obj of root.getObjects()) {
@@ -27,6 +27,7 @@ function restoreMermaidNodes(root: fabric.StaticCanvas | fabric.Canvas) {
       subTargetCheck: library,
       interactive: false,
     });
+    applyMermaidNodeLabel(obj, readMermaidNodeLabel(obj));
     obj.setCoords();
   }
 }
@@ -63,6 +64,7 @@ fabric.FabricObject.customProperties = [
 
 export type LoadFabricOptions = {
   onWarn?: (message: string) => void;
+  throwOnError?: boolean;
 };
 
 function imageElementSize(obj: fabric.FabricImage): { width: number; height: number; src: string } {
@@ -112,6 +114,12 @@ export async function loadFabricJSON(
     restoreMarkupObjects(canvas);
     restoreElementGroups(canvas);
     restoreMermaidNodes(canvas);
+    restoreDiagramParts(canvas);
+    canvas.getObjects().forEach((obj) => {
+      if (!(obj as { _layerId?: string })._layerId) {
+        (obj as { _layerId?: string })._layerId = crypto.randomUUID();
+      }
+    });
     if ("getObjects" in canvas) promoteLoadedDiagramNodes(canvas);
     restoreLiveCanvasMermaid(canvas, JSON.stringify(parsed));
     restoreObjectIdentities(canvas);
@@ -132,6 +140,7 @@ export async function loadFabricJSON(
     const message = err instanceof Error ? err.message : String(err);
     opts?.onWarn?.(`canvas JSON skipped a failed image/object: ${message}`);
     console.warn("Canvas JSON skipped a failed image/object", err);
+    if (opts?.throwOnError) throw err;
   } finally {
     canvas.renderOnAddRemove = wasRendering;
   }

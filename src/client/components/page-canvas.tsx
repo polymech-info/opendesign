@@ -14,7 +14,7 @@ interface PageCanvasProps {
 }
 
 export function PageCanvas({ page, isActive, width, height }: PageCanvasProps) {
-  const { registerCanvas, unregisterCanvas, diskReloadEpoch } = useEditor();
+  const { registerCanvas, unregisterCanvas, markCanvasLoaded, diskReloadEpoch } = useEditor();
   const canvasElRef = useRef<HTMLCanvasElement>(null);
   const fabricRef = useRef<fabric.Canvas | null>(null);
   const loadedEpochRef = useRef(0);
@@ -27,11 +27,12 @@ export function PageCanvas({ page, isActive, width, height }: PageCanvasProps) {
       height,
       backgroundColor: "#ffffff",
       preserveObjectStacking: true,
-      selection: true,
+      selection: false,
       controlsAboveOverlay: true,
       fireRightClick: true,
       fireMiddleClick: false,
       stopContextMenu: true,
+      targetFindTolerance: 8,
     });
 
     // Retina rendering
@@ -103,6 +104,7 @@ export function PageCanvas({ page, isActive, width, height }: PageCanvasProps) {
       if ((obj as { _id?: string })._id === "canvas.bg") return;
       obj.set(CONTROL_STYLE);
       if (isConnectorObject(obj)) {
+        obj.set({ hasBorders: false, padding: 0, perPixelTargetFind: true });
         decorateMarkupObject(obj);
         return;
       }
@@ -153,6 +155,9 @@ export function PageCanvas({ page, isActive, width, height }: PageCanvasProps) {
     });
 
     // Load page content
+    fabricRef.current = c;
+    registerCanvas(page.id, c);
+
     if (page.canvas_json && page.canvas_json !== "{}") {
       void loadFabricJSON(c, page.canvas_json).then(() => {
         c.getObjects().forEach((o) => {
@@ -162,18 +167,18 @@ export function PageCanvas({ page, isActive, width, height }: PageCanvasProps) {
           }
         });
         c.requestRenderAll();
+        markCanvasLoaded(page.id);
       });
+    } else {
+      markCanvasLoaded(page.id);
     }
-
-    fabricRef.current = c;
-    registerCanvas(page.id, c);
 
     return () => {
       unregisterCanvas(page.id);
       c.dispose();
       fabricRef.current = null;
     };
-  }, [page.id]);
+  }, [page.id, markCanvasLoaded]);
 
   useEffect(() => {
     const c = fabricRef.current;
@@ -188,8 +193,9 @@ export function PageCanvas({ page, isActive, width, height }: PageCanvasProps) {
         }
       });
       c.requestRenderAll();
+      markCanvasLoaded(page.id);
     });
-  }, [diskReloadEpoch, page.canvas_json]);
+  }, [diskReloadEpoch, page.canvas_json, markCanvasLoaded, page.id]);
 
   useEffect(() => {
     const c = fabricRef.current;

@@ -1,5 +1,4 @@
 import * as fabric from "fabric";
-import { sanitizeMermaidId } from "../../design/mermaid";
 import { readObjectId } from "./object-identity";
 import { canvasDisplayScale, sceneBounds, type Bounds, type ScenePoint } from "./snap-guides";
 
@@ -49,7 +48,7 @@ export function promoteDiagramLibraryNodes(canvas: fabric.Canvas | fabric.Static
 }
 
 export function diagramNodeId(obj: fabric.FabricObject): string {
-  return sanitizeMermaidId(readObjectId(obj) || (obj as DiagramObject)._elementName || "node");
+  return (readObjectId(obj) || (obj as DiagramObject)._elementName || "node").trim() || "node";
 }
 
 function diagramNodeBoxes(
@@ -112,17 +111,7 @@ export function nearestBorderPoint(box: Bounds, point: ScenePoint): ScenePoint {
     y: Math.min(box.bottom, Math.max(box.top, point.y)),
   };
   const inside = point.x > box.left && point.x < box.right && point.y > box.top && point.y < box.bottom;
-  if (!inside) {
-    const dxLeft = Math.abs(point.x - box.left);
-    const dxRight = Math.abs(point.x - box.right);
-    const dyTop = Math.abs(point.y - box.top);
-    const dyBottom = Math.abs(point.y - box.bottom);
-    const nearest = Math.min(dxLeft, dxRight, dyTop, dyBottom);
-    if (nearest === dxLeft) return { x: box.left, y: clamped.y };
-    if (nearest === dxRight) return { x: box.right, y: clamped.y };
-    if (nearest === dyTop) return { x: clamped.x, y: box.top };
-    return { x: clamped.x, y: box.bottom };
-  }
+  if (!inside) return clamped;
   const dxLeft = point.x - box.left;
   const dxRight = box.right - point.x;
   const dyTop = point.y - box.top;

@@ -51,23 +51,33 @@ import {
 import { mirrorPose } from "../lib/mirror";
 import { installSnapGuides, sceneBounds } from "../lib/snap-guides";
 import {
+  canvasIsMermaidMode,
   canvasLooksLikeDiagram,
   createMermaidNodeObject,
+  createSequenceParticipantObject,
   installDiagramCanvas,
   paletteMermaidShape,
+  readDiagramPartLabel,
   readLiveCanvasMermaid,
   tagLibraryElementAsDiagramNode,
   writeLiveCanvasMermaid,
 } from "../lib/diagram-nodes";
+import { adoptDiagramNode } from "../lib/diagram-subgraph";
 import {
   attachCanvasMermaidSettings,
-  mermaidFromCanvasJson,
+  canvasSizeForMermaidJson,
   serializeMermaidFlowchart,
   type MermaidDirection,
   type MermaidShape,
 } from "../../design/mermaid";
+import { mermaidFromCanvasJson } from "../../design/mermaid-canvas";
+import type { SequenceArrow, SequenceFragmentKind, SequenceParticipantKind } from "../../design/mermaid-sequence";
 import { canvasJsonFromMermaidLayout } from "../lib/mermaid-layout";
+import { applyMermaidLayoutToCanvas } from "../lib/mermaid-relayout";
+import { bakeMarkupTransform, isConnectorObject, syncConnectorsBoundTo } from "../lib/connectors";
+import { diagramNodeId, isDiagramNode } from "../lib/diagram-snap";
 import { installTextEditScrollLock } from "../lib/fabric-text-edit";
+import { installCanvasPointerMode } from "../lib/canvas-pointer";
 import {
   applyImageCropTransfer,
   captureImageCropTransfer,
@@ -143,6 +153,10 @@ export interface LayerItem {
 }
 
 function layerName(obj: fabric.FabricObject): string {
+  const diagramLabel = readDiagramPartLabel(obj).trim();
+  if (diagramLabel) return diagramLabel;
+  const mermaidLabel = (obj as { _mermaidLabel?: string })._mermaidLabel;
+  if (typeof mermaidLabel === "string" && mermaidLabel.trim()) return mermaidLabel.trim();
   if (isElementGroup(obj)) return elementDisplayName(obj);
   const id = readObjectId(obj);
   if (id) return id;
@@ -217,7 +231,11 @@ export function useCanvasState() {
   const [canRedo, setCanRedo] = useState(false);
   const isRestoringRef = useRef<Set<string>>(new Set());
   const nudgeDirtyRef = useRef(false);
-  const patchHistoryTimerRef = useRef(0);
+  const patchHistoryTimersRef = useRef<Map<string, number>>(new Map());
+  const layoutRequestRef = useRef(0);
+  const restoreSeqRef = useRef<Map<string, number>>(new Map());
+  const restoreQueueRef = useRef<Map<string, number>>(new Map());
+  const loadedPagesRef = useRef<Set<string>>(new Set());
 
   // Helper to get the active canvas
   const getActiveCanvas = useCallback((): fabric.Canvas | null => {
@@ -254,7 +272,7 @@ export function useCanvasState() {
   }, []);
 
   const canvasHistoryJSON = useCallback((canvas: fabric.Canvas) => {
-    let raw = JSON.stringify(canvas.toJSON([...FABRIC_EXTRA_PROPS]));
+    let raw = JSON.stringify(canvas.toObject([...FABRIC_EXTRA_PROPS]));
     const mermaid = readLiveCanvasMermaid(canvas);
     if (mermaid) raw = attachCanvasMermaidSettings(raw, mermaid);
     const doc = getActiveDocument();
@@ -281,30 +299,39 @@ export function useCanvasState() {
 
   const saveHistory = useCallback((pageId: string) => {
     if (isRestoringRef.current.has(pageId)) return;
+    if (!loadedPagesRef.current.has(pageId)) return;
     const canvas = canvasMapRef.current.get(pageId);
     if (!canvas) return;
+    const pending = patchHistoryTimersRef.current.get(pageId);
+    if (pending) {
+      window.clearTimeout(pending);
+      patchHistoryTimersRef.current.delete(pageId);
+    }
     const json = canvasHistoryJSON(canvas);
     let hist = historyMapRef.current.get(pageId);
     if (!hist) {
       hist = { entries: [], index: -1 };
       historyMapRef.current.set(pageId, hist);
     }
+    if (hist.index >= 0 && hist.entries[hist.index] === json) {
+      updateUndoRedoState(pageId);
+      return;
+    }
     hist.entries = hist.entries.slice(0, hist.index + 1);
     hist.entries.push(json);
-    if (hist.entries.length > MAX_HISTORY) {
-      hist.entries.shift();
-    } else {
-      hist.index = hist.entries.length - 1;
-    }
+    if (hist.entries.length > MAX_HISTORY) hist.entries.shift();
+    hist.index = hist.entries.length - 1;
     updateUndoRedoState(pageId);
   }, [canvasHistoryJSON, updateUndoRedoState]);
 
   const saveHistorySoon = useCallback((pageId: string) => {
-    window.clearTimeout(patchHistoryTimerRef.current);
-    patchHistoryTimerRef.current = window.setTimeout(() => {
-      patchHistoryTimerRef.current = 0;
+    const prev = patchHistoryTimersRef.current.get(pageId);
+    if (prev) window.clearTimeout(prev);
+    const timer = window.setTimeout(() => {
+      patchHistoryTimersRef.current.delete(pageId);
       saveHistory(pageId);
     }, 150);
+    patchHistoryTimersRef.current.set(pageId, timer);
   }, [saveHistory]);
 
   const registerCanvas = useCallback((pageId: string, canvas: fabric.Canvas) => {
@@ -394,6 +421,7 @@ export function useCanvasState() {
     });
     installSnapGuides(canvas);
     installDiagramCanvas(canvas);
+    installCanvasPointerMode(canvas);
     installTextEditScrollLock(canvas);
     installImageCropGestures(canvas, () => saveHistory(pageId));
 
@@ -427,6 +455,8 @@ export function useCanvasState() {
         const radius = (target as { _cornerRadius?: number })._cornerRadius;
         if (typeof radius === "number") applyRectCornerRadius(target, radius);
       }
+      if (target && isConnectorObject(target)) bakeMarkupTransform(target);
+      if (target && isDiagramNode(target)) syncConnectorsBoundTo(canvas, diagramNodeId(target));
       noteGlassBackdropSourceChange(target);
       saveHistory(pageId);
       setSelectionEpoch((n) => n + 1);
@@ -439,17 +469,21 @@ export function useCanvasState() {
 
     if (ctrlPickOnRef.current) setElementGroupsCtrlPick(canvas, true);
 
-    // Initial history snapshot
-    setTimeout(() => {
-      const json = canvasHistoryJSON(canvas);
-      historyMapRef.current.set(pageId, { entries: [json], index: 0 });
-      updateUndoRedoState(pageId);
-    }, 100);
+    loadedPagesRef.current.delete(pageId);
   }, [activateCanvas, canvasHistoryJSON, saveHistory, updateUndoRedoState]);
+
+  const markCanvasLoaded = useCallback((pageId: string) => {
+    const canvas = canvasMapRef.current.get(pageId);
+    if (!canvas) return;
+    loadedPagesRef.current.add(pageId);
+    historyMapRef.current.set(pageId, { entries: [canvasHistoryJSON(canvas)], index: 0 });
+    updateUndoRedoState(pageId);
+  }, [canvasHistoryJSON, updateUndoRedoState]);
 
   const unregisterCanvas = useCallback((pageId: string) => {
     canvasMapRef.current.delete(pageId);
     historyMapRef.current.delete(pageId);
+    loadedPagesRef.current.delete(pageId);
   }, []);
 
   const setActiveCanvas = useCallback((pageId: string) => {
@@ -526,12 +560,15 @@ export function useCanvasState() {
     (type: ShapeKind) => {
       const canvas = getActiveCanvas();
       if (!canvas) return;
+      const live = readLiveCanvasMermaid(canvas);
+      if (live?.type === "sequence") return;
       const mermaidShape = canvasLooksLikeDiagram(canvas) ? paletteMermaidShape(type) : null;
       if (mermaidShape) {
         if (!readLiveCanvasMermaid(canvas)) writeLiveCanvasMermaid(canvas, { type: "flowchart", direction: "TD" });
         void createMermaidNodeObject(canvas, mermaidShape, canvasWidth, canvasHeight).then((node) => {
           if (!node) return;
           canvas.add(node);
+          adoptDiagramNode(canvas, node);
           canvas.setActiveObject(node);
           canvas.requestRenderAll();
         });
@@ -549,14 +586,134 @@ export function useCanvasState() {
     [getActiveCanvas, canvasWidth, canvasHeight]
   );
 
+  const addSequenceItem = useCallback(
+    (kind: SequenceParticipantKind | "note" | "message" | "return" | SequenceFragmentKind) => {
+      const canvas = getActiveCanvas();
+      if (!canvas) return;
+      const live = readLiveCanvasMermaid(canvas);
+      writeLiveCanvasMermaid(canvas, {
+        type: "sequence",
+        autonumber: live?.type === "sequence" ? live.autonumber === true : false,
+      });
+      if (kind === "participant" || kind === "actor") {
+        void createSequenceParticipantObject(canvas, kind, canvasWidth, canvasHeight).then((node) => {
+          if (!node) return;
+          const existing = canvas.getObjects().filter((obj) => (obj as { _seqRole?: string })._seqRole);
+          const rightmost = existing.reduce((max, obj) => Math.max(max, (obj.left || 0) + (obj.width || 148) * (obj.scaleX || 1)), 40);
+          const left = existing.length ? rightmost + 36 : 40;
+          node.set({ left, top: 36 });
+          node.setCoords();
+          canvas.add(node);
+          const id = (node as { _id?: string })._id || "P";
+          const life = new fabric.Line([0, 0, 0, Math.max(180, canvasHeight - 88)], {
+            left: left + ((node.width || 148) * (node.scaleX || 1)) / 2,
+            top: 88,
+            stroke: "#94a3b8",
+            strokeWidth: 1.5,
+            strokeDashArray: [4, 4],
+            selectable: false,
+            evented: false,
+          });
+          (life as { _id?: string })._id = `${id}_life`;
+          (life as { _seqLifeline?: string })._seqLifeline = id;
+          canvas.add(life);
+          canvas.setActiveObject(node);
+          canvas.requestRenderAll();
+        });
+        return;
+      }
+      const participants = canvas.getObjects().filter((obj) => (obj as { _seqRole?: string })._seqRole);
+      const from = participants[0];
+      const to = participants[1] ?? participants[0];
+      if (kind === "note") {
+        const note = new fabric.Rect({
+          left: (from?.left || 40) ,
+          top: 140 + canvas.getObjects().filter((obj) => (obj as { _seqNote?: boolean })._seqNote).length * 56,
+          width: 160,
+          height: 48,
+          fill: "#fef9c3",
+          stroke: "#ca8a04",
+          strokeWidth: 1.5,
+        });
+        (note as { _seqNote?: boolean })._seqNote = true;
+        (note as { _seqNotePlace?: string })._seqNotePlace = "over";
+        (note as { _seqNoteActors?: string })._seqNoteActors = (from as { _id?: string } | undefined)?._id || "A";
+        (note as { _id?: string })._id = `note_${Date.now()}`;
+        const noteText = new fabric.Textbox("Note", {
+          left: (note.left || 40) + 8,
+          top: (note.top || 140) + 8,
+          width: 144,
+          fontSize: 12,
+          fontFamily: "Inter",
+          fill: "#713f12",
+        });
+        (noteText as { _seqNoteTextFor?: string })._seqNoteTextFor = (note as { _id?: string })._id;
+        canvas.add(note);
+        canvas.add(noteText);
+        canvas.setActiveObject(note);
+        canvas.requestRenderAll();
+        return;
+      }
+      if (kind === "loop" || kind === "alt" || kind === "opt" || kind === "par" || kind === "critical" || kind === "break") {
+        const frag = new fabric.Rect({
+          left: 24,
+          top: 112,
+          width: Math.max(240, canvasWidth - 48),
+          height: 120,
+          fill: "rgba(241,245,249,0.55)",
+          stroke: "#94a3b8",
+          strokeWidth: 1.5,
+          strokeDashArray: [6, 4],
+        });
+        (frag as { _seqFragment?: boolean })._seqFragment = true;
+        (frag as { _seqFragmentKind?: string })._seqFragmentKind = kind;
+        (frag as { _seqFragmentLabel?: string })._seqFragmentLabel = kind;
+        (frag as { _id?: string })._id = `frag_${Date.now()}`;
+        canvas.add(frag);
+        canvas.setActiveObject(frag);
+        canvas.requestRenderAll();
+        return;
+      }
+      if (!from || !to) return;
+      const y = 140 + canvas.getObjects().filter((obj) => (obj as { _isConnector?: boolean })._isConnector).length * 48;
+      const arrow: SequenceArrow = kind === "return" ? "-->>" : "->>";
+      const start = { x: (from.left || 0) + ((from.width || 148) * (from.scaleX || 1)) / 2, y };
+      const end = { x: (to.left || 0) + ((to.width || 148) * (to.scaleX || 1)) / 2, y };
+      const path = new fabric.Path(`M ${start.x} ${start.y} L ${end.x} ${end.y}`, {
+        stroke: "#334155",
+        strokeWidth: 2,
+        fill: "",
+      });
+      (path as { _isConnector?: boolean })._isConnector = true;
+      (path as { _from?: string })._from = (from as { _id?: string })._id;
+      (path as { _to?: string })._to = (to as { _id?: string })._id;
+      (path as { _seqArrow?: string })._seqArrow = arrow;
+      (path as { _edgeLabel?: string })._edgeLabel = kind === "return" ? "Response" : "Message";
+      (path as { _connector?: unknown })._connector = {
+        kind: "arrow",
+        start,
+        end,
+        startHead: "none",
+        endHead: "arrow",
+        dash: kind === "return" ? "dashed" : "solid",
+      };
+      canvas.add(path);
+      canvas.setActiveObject(path);
+      canvas.requestRenderAll();
+    },
+    [getActiveCanvas, canvasWidth, canvasHeight],
+  );
+
   const addMermaidNode = useCallback(
     (shape: MermaidShape) => {
       const canvas = getActiveCanvas();
       if (!canvas) return;
+      if (readLiveCanvasMermaid(canvas)?.type === "sequence") return;
       if (!readLiveCanvasMermaid(canvas)) writeLiveCanvasMermaid(canvas, { type: "flowchart", direction: "TD" });
       void createMermaidNodeObject(canvas, shape, canvasWidth, canvasHeight).then((node) => {
         if (!node) return;
         canvas.add(node);
+        adoptDiagramNode(canvas, node);
         canvas.setActiveObject(node);
         canvas.requestRenderAll();
       });
@@ -909,7 +1066,7 @@ export function useCanvasState() {
       canvas.requestRenderAll();
       saveHistorySoon(pageId);
       setSelectionEpoch((n) => n + 1);
-      if ("_elementName" in props || "_id" in props || "visible" in props) setLayersEpoch((n) => n + 1);
+      if ("_elementName" in props || "_id" in props || "_mermaidLabel" in props || "visible" in props) setLayersEpoch((n) => n + 1);
     },
     [getActiveCanvas, selectedObject, saveHistorySoon]
   );
@@ -941,6 +1098,7 @@ export function useCanvasState() {
       if (!active || isBgImage(active)) return;
       const moved = nudgeFabricObject(active, canvasDx, canvasDy);
       if (!moved) return;
+      if (isDiagramNode(active)) syncConnectorsBoundTo(canvas, diagramNodeId(active));
       noteGlassBackdropSourceChange(active);
       canvas.requestRenderAll();
       nudgeDirtyRef.current = true;
@@ -1236,10 +1394,16 @@ export function useCanvasState() {
     }
     const active = canvas.getActiveObjects();
     if (active.length === 0) return;
+    const pageId = activeCanvasIdRef.current;
+    if (pageId) isRestoringRef.current.add(pageId);
     active.forEach((obj) => canvas.remove(obj));
     canvas.discardActiveObject();
     canvas.requestRenderAll();
-  }, [getActiveCanvas, selectedObject]);
+    if (pageId) {
+      isRestoringRef.current.delete(pageId);
+      saveHistory(pageId);
+    }
+  }, [getActiveCanvas, selectedObject, saveHistory]);
 
   // ── Undo / Redo ─────────────────────────────────────────────────────
 
@@ -1250,16 +1414,34 @@ export function useCanvasState() {
       if (!canvas || !pageId) return;
       const hist = historyMapRef.current.get(pageId);
       if (!hist || index < 0 || index >= hist.entries.length) return;
+      if (isRestoringRef.current.has(pageId)) {
+        restoreQueueRef.current.set(pageId, index);
+        return;
+      }
+      const seq = (restoreSeqRef.current.get(pageId) ?? 0) + 1;
+      restoreSeqRef.current.set(pageId, seq);
       isRestoringRef.current.add(pageId);
-      hist.index = index;
       const json = hist.entries[index];
-      void loadFabricJSON(canvas, json).then(() => {
-        canvas.requestRenderAll();
-        isRestoringRef.current.delete(pageId);
-        setActiveDocument(documentFromCanvasJson(json));
-        updateUndoRedoState(pageId);
-        setLayersEpoch((n) => n + 1);
-      });
+      void loadFabricJSON(canvas, json, { throwOnError: true })
+        .then(() => {
+          if (restoreSeqRef.current.get(pageId) !== seq) return;
+          hist.index = index;
+          canvas.requestRenderAll();
+          setActiveDocument(documentFromCanvasJson(json));
+          updateUndoRedoState(pageId);
+          setLayersEpoch((n) => n + 1);
+        })
+        .catch((err) => {
+          console.warn("[history] restore failed", err);
+        })
+        .finally(() => {
+          if (restoreSeqRef.current.get(pageId) !== seq) return;
+          isRestoringRef.current.delete(pageId);
+          const queued = restoreQueueRef.current.get(pageId);
+          if (queued == null) return;
+          restoreQueueRef.current.delete(pageId);
+          restoreFromHistory(queued);
+        });
     },
     [getActiveCanvas, updateUndoRedoState]
   );
@@ -1267,10 +1449,11 @@ export function useCanvasState() {
   const undo = useCallback(() => {
     const pageId = activeCanvasIdRef.current;
     if (!pageId) return;
+    saveHistory(pageId);
     const hist = historyMapRef.current.get(pageId);
-    if (!hist) return;
+    if (!hist || hist.index <= 0) return;
     restoreFromHistory(hist.index - 1);
-  }, [restoreFromHistory]);
+  }, [restoreFromHistory, saveHistory]);
 
   const redo = useCallback(() => {
     const pageId = activeCanvasIdRef.current;
@@ -1301,9 +1484,58 @@ export function useCanvasState() {
 
   // ── Zoom ────────────────────────────────────────────────────────────
 
+  const fitMermaidSurface = useCallback(
+    async (width: number, height: number) => {
+      const canvas = getActiveCanvas();
+      const pageId = activeCanvasIdRef.current;
+      if (!canvas || !pageId || width < 40 || height < 40) return;
+      if (!canvasIsMermaidMode(canvas) && !canvasLooksLikeDiagram(canvas)) return;
+      const request = layoutRequestRef.current;
+      const json = canvasHistoryJSON(canvas);
+      const { source } = mermaidFromCanvasJson(json);
+      if (!source.trim()) return;
+      let layoutJson = "";
+      try {
+        layoutJson = await canvasJsonFromMermaidLayout(source, { width, height });
+      } catch (err) {
+        console.warn("[mermaid] surface layout failed", err);
+        return;
+      }
+      if (canvasMapRef.current.get(pageId) !== canvas) return;
+      if (request !== layoutRequestRef.current) return;
+      const liveSource = mermaidFromCanvasJson(canvasHistoryJSON(canvas)).source;
+      if (liveSource.trim() !== source.trim()) return;
+      const needed = canvasSizeForMermaidJson(layoutJson, { width, height });
+      setCanvasSize(needed.width, needed.height);
+      isRestoringRef.current.add(pageId);
+      try {
+        await loadFabricJSON(canvas, layoutJson);
+        canvas.getObjects().forEach((o) => {
+          if (!(o as { _layerId?: string })._layerId) {
+            (o as { _layerId?: string })._layerId = crypto.randomUUID();
+          }
+        });
+        canvas.requestRenderAll();
+        setActiveDocument(documentFromCanvasJson(canvasHistoryJSON(canvas)));
+      } finally {
+        isRestoringRef.current.delete(pageId);
+      }
+    },
+    [getActiveCanvas, canvasHistoryJSON, setCanvasSize],
+  );
+
   const zoomToFit = useCallback(() => {
+    const canvas = getActiveCanvas();
+    if (canvas && (canvasIsMermaidMode(canvas) || canvasLooksLikeDiagram(canvas))) {
+      const scroller = document.getElementById("opend-canvas-scroll");
+      const width = Math.max(320, Math.floor((scroller?.clientWidth || canvasWidth) - 24));
+      const height = Math.max(240, Math.floor((scroller?.clientHeight || canvasHeight) - 24));
+      void fitMermaidSurface(width, height);
+      setZoom(1);
+      return;
+    }
     setZoom(fitScale);
-  }, [fitScale]);
+  }, [fitScale, getActiveCanvas, canvasWidth, canvasHeight, fitMermaidSurface]);
 
   const zoomIn = useCallback(() => {
     setZoom((z) => Math.min(z * 1.2, 3));
@@ -1550,6 +1782,7 @@ export function useCanvasState() {
       const canvas = getActiveCanvas();
       const pageId = activeCanvasIdRef.current;
       if (!canvas || !pageId) return;
+      layoutRequestRef.current += 1;
       isRestoringRef.current.add(pageId);
       try {
         await loadFabricJSON(canvas, canvasJson);
@@ -1566,6 +1799,7 @@ export function useCanvasState() {
         });
         updateUndoRedoState(pageId);
         setLayersEpoch((n) => n + 1);
+        loadedPagesRef.current.add(pageId);
       } finally {
         isRestoringRef.current.delete(pageId);
       }
@@ -1577,15 +1811,41 @@ export function useCanvasState() {
   const setMermaidDirection = useCallback(
     async (direction: MermaidDirection) => {
       const canvas = getActiveCanvas();
-      if (!canvas) return;
+      const pageId = activeCanvasIdRef.current;
+      if (!canvas || !pageId) return;
+      if (readLiveCanvasMermaid(canvas)?.type === "sequence") return;
+      const request = ++layoutRequestRef.current;
       const json = canvasHistoryJSON(canvas);
       const { graph } = mermaidFromCanvasJson(json);
-      graph.direction = direction;
-      writeLiveCanvasMermaid(canvas, { type: "flowchart", direction });
-      const source = serializeMermaidFlowchart(graph);
-      await applyCanvasJson(await canvasJsonFromMermaidLayout(source, { width: canvasWidth, height: canvasHeight }));
+      if (!graph || typeof graph !== "object" || !("direction" in graph)) return;
+      (graph as { direction: MermaidDirection }).direction = direction;
+      const source = serializeMermaidFlowchart(graph as Parameters<typeof serializeMermaidFlowchart>[0]);
+      let layoutJson = "";
+      try {
+        layoutJson = await canvasJsonFromMermaidLayout(source, { width: canvasWidth, height: canvasHeight });
+      } catch (err) {
+        console.warn("[mermaid] direction layout failed", err);
+        return;
+      }
+      if (request !== layoutRequestRef.current) return;
+      if (canvasMapRef.current.get(pageId) !== canvas) return;
+      isRestoringRef.current.add(pageId);
+      try {
+        const applied = applyMermaidLayoutToCanvas(canvas, layoutJson, direction);
+        if (!applied) {
+          console.warn("[mermaid] direction layout could not map the current page");
+          return;
+        }
+      } finally {
+        isRestoringRef.current.delete(pageId);
+      }
+      if (activeCanvasIdRef.current === pageId) {
+        setActiveDocument(documentFromCanvasJson(canvasHistoryJSON(canvas)));
+      }
+      saveHistory(pageId);
+      setLayersEpoch((n) => n + 1);
     },
-    [getActiveCanvas, canvasHistoryJSON, applyCanvasJson, canvasWidth, canvasHeight],
+    [getActiveCanvas, canvasHistoryJSON, saveHistory, canvasWidth, canvasHeight],
   );
 
   const loadTemplate = useCallback(
@@ -1607,26 +1867,29 @@ export function useCanvasState() {
       const pageId = activeCanvasIdRef.current;
       if (canvas && pageId) {
         isRestoringRef.current.add(pageId);
-        void loadFabricJSON(canvas, template.canvas_json).then(() => {
-          canvas.getObjects().forEach((o) => {
-            if (o.shadow) {
-              o.objectCaching = false;
-              o.dirty = true;
-            }
-            if (!(o as { _layerId?: string })._layerId) {
-              (o as { _layerId?: string })._layerId = crypto.randomUUID();
-            }
+        void loadFabricJSON(canvas, template.canvas_json)
+          .then(() => {
+            canvas.getObjects().forEach((o) => {
+              if (o.shadow) {
+                o.objectCaching = false;
+                o.dirty = true;
+              }
+              if (!(o as { _layerId?: string })._layerId) {
+                (o as { _layerId?: string })._layerId = crypto.randomUUID();
+              }
+            });
+            canvas.requestRenderAll();
+            setActiveDocument(documentFromCanvasJson(template.canvas_json));
+            historyMapRef.current.set(pageId, {
+              entries: [canvasHistoryJSON(canvas)],
+              index: 0,
+            });
+            updateUndoRedoState(pageId);
+            setLayersEpoch((n) => n + 1);
+          })
+          .finally(() => {
+            isRestoringRef.current.delete(pageId);
           });
-          canvas.requestRenderAll();
-          isRestoringRef.current.delete(pageId);
-          setActiveDocument(documentFromCanvasJson(template.canvas_json));
-          historyMapRef.current.set(pageId, {
-            entries: [canvasHistoryJSON(canvas)],
-            index: 0,
-          });
-          updateUndoRedoState(pageId);
-          setLayersEpoch((n) => n + 1);
-        });
       }
     },
     [getActiveCanvas, canvasHistoryJSON, updateUndoRedoState]
@@ -1730,10 +1993,12 @@ export function useCanvasState() {
     const handler = (e: KeyboardEvent) => {
       const meta = e.metaKey || e.ctrlKey;
       if (meta) setAllCanvasesCtrlPick(true);
-      if (meta && e.key === "z" && !e.shiftKey) {
+      if (isTextEditing()) return;
+      const key = e.key.toLowerCase();
+      if (meta && key === "z" && !e.shiftKey) {
         e.preventDefault();
         undo();
-      } else if (meta && e.key === "z" && e.shiftKey) {
+      } else if (meta && key === "z" && e.shiftKey) {
         e.preventDefault();
         redo();
       } else if ((e.key === "Delete" || e.key === "Backspace") && !isTextEditing()) {
@@ -1790,7 +2055,7 @@ export function useCanvasState() {
     const onPaste = (e: ClipboardEvent) => {
       if (isTextEditing()) return;
       const text = e.clipboardData?.getData("text/plain") ?? "";
-      const objectPayload = parseCopiedObjects(text) ?? (text ? null : readRememberedCopiedObjects());
+      const objectPayload = parseCopiedObjects(text) ?? (e.clipboardData ? null : readRememberedCopiedObjects());
       const hasImage = Array.from(e.clipboardData?.items ?? []).some((item) =>
         item.type.startsWith("image/")
       );
@@ -1804,7 +2069,7 @@ export function useCanvasState() {
         void addImageFromClipboard(e);
         return;
       }
-      if (readRememberedCopiedObjects()) {
+      if (!text && readRememberedCopiedObjects()) {
         e.preventDefault();
         void pasteCopiedCanvasObjects();
       }
@@ -1855,7 +2120,10 @@ export function useCanvasState() {
       const canvas = getActiveCanvas();
       const pageId = activeCanvasIdRef.current;
       if (!canvas || !pageId) return;
-      const obj = contentObjects(canvas).find((o) => (o as { _layerId?: string })._layerId === id);
+      const objects = contentObjects(canvas);
+      const obj =
+        objects.find((o) => (o as { _layerId?: string })._layerId === id) ??
+        objects[Number(id)];
       if (!obj) return;
       applyObjectPatch(obj, { visible: obj.visible === false });
       const active = canvas.getActiveObject();
@@ -1880,7 +2148,10 @@ export function useCanvasState() {
     (id: string) => {
       const canvas = getActiveCanvas();
       if (!canvas) return;
-      const obj = contentObjects(canvas).find((o) => (o as { _layerId?: string })._layerId === id);
+      const objects = contentObjects(canvas);
+      const obj =
+        objects.find((o) => (o as { _layerId?: string })._layerId === id) ??
+        objects[Number(id)];
       if (!obj) return;
       canvas.setActiveObject(obj);
       canvas.requestRenderAll();
@@ -1926,6 +2197,7 @@ export function useCanvasState() {
   return {
     // Canvas map management
     registerCanvas,
+    markCanvasLoaded,
     unregisterCanvas,
     setActiveCanvas,
     openContextMenuAt,
@@ -1946,7 +2218,9 @@ export function useCanvasState() {
     addText,
     addShape,
     addMermaidNode,
+    addSequenceItem,
     setMermaidDirection,
+    fitMermaidSurface,
     addIcon,
     replaceSelectedIcon,
     addImage,

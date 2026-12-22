@@ -42,8 +42,10 @@ import { ElementsLibrary } from "./elements-library";
 import { ChatPanel } from "../modules/ai/ChatPanel";
 import { BackgroundFillPanel } from "./background-fill";
 import type { ShapeKind } from "../lib/shapes";
-import { canvasIsMermaidMode } from "../lib/diagram-nodes";
+import { canvasIsMermaidMode, canvasIsSequenceMode } from "../lib/diagram-nodes";
+import { MERMAID_NODE_PALETTE, SEQUENCE_ITEM_PALETTE } from "../lib/diagram-palette";
 import type { MermaidShape } from "../../design/mermaid";
+import type { SequenceFragmentKind, SequenceParticipantKind } from "../../design/mermaid-sequence";
 
 type Section = EditorPanel;
 
@@ -101,17 +103,22 @@ const BALLOON_BUTTONS: { type: ShapeKind; icon: typeof Square; label: string }[]
   { type: "balloon-thought", icon: Cloud, label: "Thought" },
 ];
 
-const MERMAID_NODE_BUTTONS: { shape: MermaidShape; icon: typeof Square; label: string }[] = [
-  { shape: "rect", icon: Square, label: "Rectangle" },
-  { shape: "round", icon: RectangleHorizontal, label: "Round" },
-  { shape: "stadium", icon: Pill, label: "Stadium" },
-  { shape: "diamond", icon: Diamond, label: "Diamond" },
-  { shape: "circle", icon: Circle, label: "Circle" },
-  { shape: "hexagon", icon: Hexagon, label: "Hexagon" },
-  { shape: "cylinder", icon: Database, label: "Cylinder" },
-  { shape: "subroutine", icon: SquareDashed, label: "Subroutine" },
-  { shape: "asymmetric", icon: Flag, label: "Asymmetric" },
-];
+const MERMAID_NODE_ICONS: Record<MermaidShape, typeof Square> = {
+  rect: Square,
+  round: RectangleHorizontal,
+  stadium: Pill,
+  diamond: Diamond,
+  circle: Circle,
+  hexagon: Hexagon,
+  cylinder: Database,
+  subroutine: SquareDashed,
+  asymmetric: Flag,
+};
+
+const MERMAID_NODE_BUTTONS = MERMAID_NODE_PALETTE.map((item) => ({
+  ...item,
+  icon: MERMAID_NODE_ICONS[item.shape],
+}));
 
 const MERMAID_LINE_BUTTONS: { type: ShapeKind; icon: typeof Square; label: string }[] = [
   { type: "connector", icon: Minus, label: "Line" },
@@ -119,9 +126,29 @@ const MERMAID_LINE_BUTTONS: { type: ShapeKind; icon: typeof Square; label: strin
   { type: "connector-elbow", icon: CornerDownRight, label: "Elbow" },
 ];
 
+const SEQUENCE_ICONS: Record<SequenceParticipantKind | "note" | "message" | "return" | SequenceFragmentKind, typeof Square> = {
+  participant: Square,
+  actor: RectangleHorizontal,
+  note: MessageSquare,
+  message: ArrowRight,
+  return: ArrowRight,
+  loop: SquareDashed,
+  alt: Diamond,
+  opt: Pill,
+  par: Layers,
+  critical: SquareDashed,
+  break: SquareDashed,
+};
+
+const SEQUENCE_BUTTONS = SEQUENCE_ITEM_PALETTE.map((item) => ({
+  ...item,
+  icon: SEQUENCE_ICONS[item.kind],
+}));
+
 export function LeftSidebar() {
-  const { addText, addShape, addMermaidNode, addIcon, addImage, addImageFromClipboard, addLibraryElement, setBackground, templates, createFromTemplate, navigate, canvas, layersEpoch, selectionEpoch } = useEditor();
+  const { addText, addShape, addMermaidNode, addSequenceItem, addIcon, addImage, addImageFromClipboard, addLibraryElement, setBackground, templates, createFromTemplate, navigate, canvas, layersEpoch, selectionEpoch } = useEditor();
   const mermaidMode = canvasIsMermaidMode(canvas);
+  const sequenceMode = canvasIsSequenceMode(canvas);
   void layersEpoch;
   void selectionEpoch;
   const designId = useRouteDesignId();
@@ -241,7 +268,24 @@ export function LeftSidebar() {
 
                 {activeSection === "shapes" && (
                   <div>
-                    {mermaidMode ? (
+                    {sequenceMode ? (
+                      <>
+                        <p class="text-fg-muted text-[11px] mb-2">Click to add a sequence item</p>
+                        <div class="grid grid-cols-2 gap-2">
+                          {SEQUENCE_BUTTONS.map((s) => (
+                            <button
+                              key={s.kind}
+                              class="flex flex-col items-center gap-1.5 p-3 rounded-lg bg-surface-card border border-border-dim cursor-pointer transition-all hover:border-accent hover:bg-accent/5"
+                              onClick={() => addSequenceItem(s.kind)}
+                            >
+                              <s.icon size={24} class="text-fg-muted" />
+                              <span class="text-[11px] text-fg-muted">{s.label}</span>
+                            </button>
+                          ))}
+                        </div>
+                        <p class="text-[10px] text-fg-muted mt-2 m-0">Messages bind to participants. Apply writes sequenceDiagram Markdown.</p>
+                      </>
+                    ) : mermaidMode ? (
                       <>
                         <p class="text-fg-muted text-[11px] mb-2">Click to add a flowchart node</p>
                         <div class="grid grid-cols-2 gap-2">
@@ -257,7 +301,7 @@ export function LeftSidebar() {
                           ))}
                         </div>
                         <p class="text-fg-muted text-[11px] mb-2 mt-4">Lines & arrows</p>
-                        <p class="text-[10px] text-fg-muted mb-2 m-0">Drag a handle on a node to connect it, or add a line and snap the ends.</p>
+                        <p class="text-[10px] text-fg-muted mb-2 m-0">Drag a handle onto another node to connect it. Release on empty canvas to create a node. Drag empty canvas to pan; Ctrl+drag to multi-select.</p>
                         <div class="grid grid-cols-2 gap-2">
                           {MERMAID_LINE_BUTTONS.map((s) => (
                             <button
@@ -324,8 +368,12 @@ export function LeftSidebar() {
                         <p class="text-[10px] text-fg-muted mt-1.5 m-0">Fits the canvas, then saves to uploads/</p>
                       </>
                     )}
-                    <p class="text-fg-muted text-[11px] mb-2 mt-4">Library</p>
-                    <ElementsLibrary onPick={(json, name, sourceId) => void addLibraryElement(json, name, sourceId)} />
+                    {!sequenceMode && (
+                      <>
+                        <p class="text-fg-muted text-[11px] mb-2 mt-4">Library</p>
+                        <ElementsLibrary onPick={(json, name, sourceId) => void addLibraryElement(json, name, sourceId)} />
+                      </>
+                    )}
                   </div>
                 )}
 

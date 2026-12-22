@@ -36,6 +36,22 @@ export const FABRIC_EXTRA_PROPS = [
   "_to",
   "_edgeLabel",
   "_edgeLabelFor",
+  "_seqRole",
+  "_seqLifeline",
+  "_seqArrow",
+  "_seqIndex",
+  "_seqNote",
+  "_seqNotePlace",
+  "_seqNoteActors",
+  "_seqNoteAt",
+  "_seqNoteTextFor",
+  "_seqFragment",
+  "_seqFragmentKind",
+  "_seqFragmentLabel",
+  "_seqFragmentLabelFor",
+  "_seqFragmentStart",
+  "_seqFragmentEnd",
+  "_seqFragmentBranches",
 ] as const;
 
 type ImageWithRadius = fabric.FabricImage & { _cornerRadius?: number };

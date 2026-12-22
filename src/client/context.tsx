@@ -7,6 +7,7 @@ import type { LayerItem } from "./hooks/use-canvas";
 import type { IconPick } from "./lib/iconify-icons";
 import type { ShapeKind } from "./lib/shapes";
 import type { MermaidDirection, MermaidShape } from "../design/mermaid";
+import type { SequenceFragmentKind, SequenceParticipantKind } from "../design/mermaid-sequence";
 
 export type { CanvasSize } from "./lib/canvas-size";
 export { CANVAS_SIZES } from "./lib/canvas-size";
@@ -14,6 +15,7 @@ export { CANVAS_SIZES } from "./lib/canvas-size";
 export interface EditorContextValue {
   // Canvas (multi-canvas)
   registerCanvas: (pageId: string, canvas: fabric.Canvas) => void;
+  markCanvasLoaded: (pageId: string) => void;
   unregisterCanvas: (pageId: string) => void;
   setActiveCanvas: (pageId: string) => void;
   openContextMenuAt: (at: { pageId?: string; left?: number; top?: number; clientX: number; clientY: number }) => void;
@@ -32,7 +34,9 @@ export interface EditorContextValue {
   addText: (preset: "heading" | "subheading" | "body") => void;
   addShape: (type: ShapeKind) => void;
   addMermaidNode: (shape: MermaidShape) => void;
+  addSequenceItem: (kind: SequenceParticipantKind | "note" | "message" | "return" | SequenceFragmentKind) => void;
   setMermaidDirection: (direction: MermaidDirection) => Promise<void>;
+  fitMermaidSurface: (width: number, height: number) => Promise<void>;
   addIcon: (pick: IconPick) => Promise<void>;
   replaceSelectedIcon: (pick: IconPick) => Promise<void>;
   addImage: (url: string, opts?: { fit?: number; left?: number; top?: number }) => void | Promise<void>;

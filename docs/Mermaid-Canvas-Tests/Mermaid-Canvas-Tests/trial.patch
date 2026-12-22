@@ -1,0 +1,169 @@
+--- a/fixtures/mermaid.ts
++++ b/fixtures/mermaid.ts
+@@ -395,13 +395,13 @@
+     _shapeKind: opts.shape,
+     _mermaidParent: opts.parentId || "",
+     objects: [
+-      shapeObject(opts.shape, box.w, box.h),
++      { ...shapeObject(opts.shape, box.w, box.h), left: -box.w / 2, top: -box.h / 2 },
+       {
+         type: "Textbox",
+         originX: "left",
+         originY: "top",
+-        left: 12,
+-        top: Math.max(8, (box.h - textH) / 2),
++        left: 12 - box.w / 2,
++        top: Math.max(8, (box.h - textH) / 2) - box.h / 2,
+         width: Math.max(40, box.w - 24),
+         text: opts.label,
+         fontSize: 15,
+--- a/fixtures/mermaid-layout.ts
++++ b/fixtures/mermaid-layout.ts
+@@ -9,11 +9,6 @@
+ 
+ let seq = 0;
+ 
+-function parseTranslate(transform: string | null): { x: number; y: number } {
+-  const match = transform?.match(/translate\(\s*([-\d.]+)[,\s]+([-\d.]+)\s*\)/);
+-  return { x: Number(match?.[1] || 0), y: Number(match?.[2] || 0) };
+-}
+-
+ function nodeIdFromDomId(domId: string, renderId: string): string {
+   const prefixes = [`${renderId}-flowchart-`, "flowchart-"];
+   let rest = domId;
+@@ -30,19 +25,25 @@
+   return domId.startsWith(`${renderId}-`) ? domId.slice(renderId.length + 1) : domId;
+ }
+ 
+-function readBox(el: SVGGraphicsElement, origin: { x: number; y: number }): MermaidLayoutBox | null {
+-  try {
+-    const box = el.getBBox();
+-    if (!box.width && !box.height) return null;
+-    return {
+-      x: box.x - origin.x,
+-      y: box.y - origin.y,
+-      w: box.width,
+-      h: box.height,
+-    };
+-  } catch {
+-    return null;
+-  }
++function inViewBox(
++  el: SVGGraphicsElement,
++  inverseRoot: DOMMatrix,
++  origin: { x: number; y: number },
++): MermaidLayoutBox | null {
++  const local = el.getScreenCTM();
++  if (!local) return null;
++  const matrix = inverseRoot.multiply(local);
++  const box = el.getBBox();
++  const corners = [box.x, box.x + box.width].flatMap((x) =>
++    [box.y, box.y + box.height].map((y) => new DOMPoint(x, y).matrixTransform(matrix)),
++  );
++  const xs = corners.map((p) => p.x);
++  const ys = corners.map((p) => p.y);
++  if (![...xs, ...ys].every(Number.isFinite)) return null;
++  const w = Math.max(...xs) - Math.min(...xs);
++  const h = Math.max(...ys) - Math.min(...ys);
++  if (w <= 0 || h <= 0) return null;
++  return { x: Math.min(...xs) - origin.x, y: Math.min(...ys) - origin.y, w, h };
+ }
+ 
+ export function extractMermaidLayout(svgText: string, renderId: string): MermaidLayout | null {
+@@ -55,35 +56,28 @@
+   try {
+     const svg = host.querySelector("svg");
+     if (!svg) return null;
+-    const viewBox = (svg.getAttribute("viewBox") || "0 0 0 0").split(/\s+/).map(Number);
+-    const origin = { x: viewBox[0] || 0, y: viewBox[1] || 0 };
+-    const width = viewBox[2] || svg.clientWidth || 1;
+-    const height = viewBox[3] || svg.clientHeight || 1;
+-    const nodes: Record<string, MermaidLayoutBox> = {};
++    const origin = svg.viewBox.baseVal;
++    const { width, height } = origin;
++    if (!(width > 0 && height > 0)) return null;
++    // The host is zero-sized. Supply a real viewport for the matrix calculation.
++    svg.style.width = `${width}px`;
++    svg.style.height = `${height}px`;
++    svg.style.maxWidth = "none";
++    const rootMatrix = svg.getScreenCTM();
++    if (!rootMatrix) return null;
++    const inverseRoot = rootMatrix.inverse();
++    const nodes: Record<string, MermaidLayoutBox> = Object.create(null);
++    const subgraphs: Record<string, MermaidLayoutBox> = Object.create(null);
+     for (const group of svg.querySelectorAll<SVGGraphicsElement>("g.node")) {
+       const id = nodeIdFromDomId(group.id || "", renderId);
+-      if (!id) continue;
+-      const local = readBox(group, { x: 0, y: 0 });
+-      const shift = parseTranslate(group.getAttribute("transform"));
+-      if (!local) continue;
+-      nodes[id] = {
+-        x: shift.x + local.x - origin.x,
+-        y: shift.y + local.y - origin.y,
+-        w: local.w,
+-        h: local.h,
+-      };
++      const box = inViewBox(group, inverseRoot, origin);
++      if (id && box) nodes[id] = box;
+     }
+-    const subgraphs: Record<string, MermaidLayoutBox> = {};
+     for (const group of svg.querySelectorAll<SVGGraphicsElement>("g.cluster")) {
+       const id = subgraphIdFromDomId(group.id || "", renderId);
+       const rect = group.querySelector("rect");
+-      if (!id || !rect) continue;
+-      subgraphs[id] = {
+-        x: Number(rect.getAttribute("x") || 0) - origin.x,
+-        y: Number(rect.getAttribute("y") || 0) - origin.y,
+-        w: Number(rect.getAttribute("width") || 0),
+-        h: Number(rect.getAttribute("height") || 0),
+-      };
++      const box = rect && inViewBox(rect, inverseRoot, origin);
++      if (id && box) subgraphs[id] = box;
+     }
+     if (!Object.keys(nodes).length) return null;
+     return { nodes, subgraphs, width, height };
+--- a/fixtures/editor.ts
++++ b/fixtures/editor.ts
+@@ -254,7 +254,7 @@
+   }, []);
+ 
+   const canvasHistoryJSON = useCallback((canvas: fabric.Canvas) => {
+-    let raw = JSON.stringify(canvas.toJSON([...FABRIC_EXTRA_PROPS]));
++    let raw = JSON.stringify(canvas.toObject([...FABRIC_EXTRA_PROPS]));
+     const mermaid = readLiveCanvasMermaid(canvas);
+     if (mermaid) raw = attachCanvasMermaidSettings(raw, mermaid);
+     const doc = getActiveDocument();
+--- a/fixtures/diagram-nodes.ts
++++ b/fixtures/diagram-nodes.ts
+@@ -60,6 +60,10 @@
+ const lastNodePose = new WeakMap<fabric.FabricObject, { left: number; top: number }>();
+ 
+ export function installDiagramCanvas(canvas: fabric.Canvas) {
++  canvas.on("before:transform", ({ transform }) => {
++    const node = transform.target;
++    if (isDiagramNode(node)) lastNodePose.set(node, { left: node.left, top: node.top });
++  });
+   canvas.on("object:moving", (event) => {
+     const target = event.target;
+     if (!target || !isDiagramNode(target)) return;
+--- a/fixtures/diagram-snap.ts
++++ b/fixtures/diagram-snap.ts
+@@ -112,17 +112,7 @@
+     y: Math.min(box.bottom, Math.max(box.top, point.y)),
+   };
+   const inside = point.x > box.left && point.x < box.right && point.y > box.top && point.y < box.bottom;
+-  if (!inside) {
+-    const dxLeft = Math.abs(point.x - box.left);
+-    const dxRight = Math.abs(point.x - box.right);
+-    const dyTop = Math.abs(point.y - box.top);
+-    const dyBottom = Math.abs(point.y - box.bottom);
+-    const nearest = Math.min(dxLeft, dxRight, dyTop, dyBottom);
+-    if (nearest === dxLeft) return { x: box.left, y: clamped.y };
+-    if (nearest === dxRight) return { x: box.right, y: clamped.y };
+-    if (nearest === dyTop) return { x: clamped.x, y: box.top };
+-    return { x: clamped.x, y: box.bottom };
+-  }
++  if (!inside) return clamped;
+   const dxLeft = point.x - box.left;
+   const dxRight = box.right - point.x;
+   const dyTop = point.y - box.top;

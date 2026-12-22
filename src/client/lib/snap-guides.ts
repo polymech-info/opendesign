@@ -47,6 +47,7 @@ type SnapSession = {
   lastY: number | null;
   dirX: number;
   dirY: number;
+  alt: boolean;
 };
 
 export type AxisSnap = {
@@ -66,7 +67,7 @@ const installed = new WeakSet<fabric.Canvas>();
 function session(canvas: fabric.Canvas): SnapSession {
   let s = sessionByCanvas.get(canvas);
   if (!s) {
-    s = { timer: null, target: null, lastX: null, lastY: null, dirX: 0, dirY: 0 };
+    s = { timer: null, target: null, lastX: null, lastY: null, dirX: 0, dirY: 0, alt: false };
     sessionByCanvas.set(canvas, s);
   }
   return s;
@@ -909,9 +910,10 @@ function scheduleGridSnap(canvas: fabric.Canvas, target: fabric.FabricObject) {
   const s = session(canvas);
   s.target = target;
   clearGridTimer(canvas);
+  if (s.alt) return;
   s.timer = setTimeout(() => {
     s.timer = null;
-    if (s.target !== target || target.canvas !== canvas) return;
+    if (s.alt || s.target !== target || target.canvas !== canvas) return;
     snapMovingObject(canvas, target, null, { grid: true, bake: true });
     canvas.requestRenderAll();
   }, GRID_SNAP_DEBOUNCE_MS);
@@ -923,6 +925,13 @@ export function installSnapGuides(canvas: fabric.Canvas) {
   canvas.on("object:moving", (e) => {
     const target = e.target;
     if (!target || isBgImage(target)) return;
+    const alt = !!(e.e as MouseEvent | undefined)?.altKey;
+    session(canvas).alt = alt;
+    if (alt) {
+      clearGridTimer(canvas);
+      guidesByCanvas.set(canvas, []);
+      return;
+    }
     snapMovingObject(canvas, target, e.e, { grid: false });
     scheduleGridSnap(canvas, target);
   });
@@ -945,6 +954,7 @@ export function installSnapGuides(canvas: fabric.Canvas) {
     session(canvas).target = null;
     resetDragDirection(canvas);
     if (!target || isBgImage(target)) return;
+    if ((e.e as MouseEvent | undefined)?.altKey || session(canvas).alt) return;
     snapMovingObject(canvas, target, e.e, { grid: true });
   });
   canvas.on("mouse:up", () => {

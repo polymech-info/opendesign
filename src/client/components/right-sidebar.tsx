@@ -44,7 +44,8 @@ import { stackTargetsFromSelection } from "../lib/layer-stack";
 import { alignableSelection } from "../lib/align-objects";
 import { isCroppableImage, readImageCrop, setImageCropOrigin, setImageCropZoom } from "../lib/image-crop";
 import { isElementGroup, isInsideElementGroup, elementDisplayName } from "../lib/element-group";
-import { canvasIsMermaidMode, liveMermaidDirection } from "../lib/diagram-nodes";
+import { canvasIsMermaidMode, canvasIsSequenceMode, isDiagramLabelPart, liveMermaidDirection, readDiagramPartLabel } from "../lib/diagram-nodes";
+import { isMermaidNode } from "../lib/element-group";
 import { MERMAID_DIRECTIONS } from "../../design/mermaid";
 import { isBgImage, pagePhotoSrc } from "../lib/background-image";
 import { CanvasOrientationField } from "./canvas-size-picker";
@@ -1009,6 +1010,8 @@ export function RightSidebar() {
   const isImage = selectedObject instanceof fabric.FabricImage && !isBg;
   const isIcon = isIconObject(selectedObject);
   const isGroup = isElementGroup(selectedObject);
+  const isMermaid = isMermaidNode(selectedObject);
+  const isDiagramLabel = isDiagramLabelPart(selectedObject);
   const isInner = isInsideElementGroup(selectedObject);
   const isConnector = isConnectorObject(selectedObject);
   const isBalloon = isBalloonObject(selectedObject);
@@ -1094,6 +1097,8 @@ export function RightSidebar() {
               }}
             />
           </div>
+          {!canvasIsMermaidMode(canvas) && (
+            <>
           <div class="flex items-center justify-between">
             <span class="text-[11px] text-fg-muted">Dimensions</span>
             <span class="text-[11px] text-fg-secondary font-mono">{canvasWidth} x {canvasHeight}</span>
@@ -1103,14 +1108,17 @@ export function RightSidebar() {
             height={canvasHeight}
             onSelect={(width, height) => setCanvasSize(width, height)}
           />
+            </>
+          )}
           {canvasIsMermaidMode(canvas) && (
             <div class="flex flex-col gap-2">
               <div>
                 <label class="text-[11px] text-fg-muted mb-1 block">Diagram type</label>
                 <div class="w-full bg-surface-card border border-border-mid rounded-md text-xs text-fg-secondary px-2 py-1.5">
-                  Flowchart
+                  {canvasIsSequenceMode(canvas) ? "Sequence" : "Flowchart"}
                 </div>
               </div>
+              {!canvasIsSequenceMode(canvas) && (
               <div>
                 <label class="text-[11px] text-fg-muted mb-1 block">Direction</label>
                 <div class="grid grid-cols-4 gap-1">
@@ -1143,6 +1151,7 @@ export function RightSidebar() {
                   })}
                 </div>
               </div>
+              )}
             </div>
           )}
           <BackgroundFillPanel />
@@ -1183,6 +1192,10 @@ export function RightSidebar() {
               ? `${isText ? "Text" : isImage ? "Image" : isIcon ? "Icon" : "Shape"} · in group`
               : isGroup
                 ? elementDisplayName(selectedObject)
+                : isMermaid
+                  ? "Node"
+                : isDiagramLabel
+                  ? "Diagram"
                 : isText
                   ? "Text"
                   : isImage
@@ -1261,6 +1274,29 @@ export function RightSidebar() {
                 />
               </div>
             )}
+            {isDiagramLabel && selectedCount === 1 ? (
+              <div>
+                <label class="text-[11px] text-fg-muted mb-1 block">Label</label>
+                <textarea
+                  class="w-full min-h-[64px] bg-surface-card border border-border-mid rounded-md text-xs text-fg-secondary px-2 py-1.5 outline-none focus:border-accent resize-y"
+                  value={readDiagramPartLabel(selectedObject)}
+                  onInput={(e) =>
+                    updateSelectedObject({ _mermaidLabel: (e.target as HTMLTextAreaElement).value })
+                  }
+                />
+              </div>
+            ) : isText && selectedCount === 1 ? (
+              <div>
+                <label class="text-[11px] text-fg-muted mb-1 block">Text</label>
+                <textarea
+                  class="w-full min-h-[64px] bg-surface-card border border-border-mid rounded-md text-xs text-fg-secondary px-2 py-1.5 outline-none focus:border-accent resize-y"
+                  value={(selectedObject as fabric.Textbox).text || ""}
+                  onInput={(e) =>
+                    updateSelectedObject({ text: (e.target as HTMLTextAreaElement).value })
+                  }
+                />
+              </div>
+            ) : null}
             {selectedCount === 1 ? (
               <div>
                 <label class="text-[11px] text-fg-muted mb-1 block">Id</label>

@@ -9,6 +9,7 @@
 
 import { bundledFeatureCardsTemplate } from "../design/example.js";
 import { canvasJsonFromMermaid, defaultFlowchartSource } from "../design/mermaid.js";
+import { canvasJsonFromSequence, defaultSequenceSource } from "../design/mermaid-sequence.js";
 import { defaultDiagramMarkdown } from "../design/markdown-doc.js";
 
 export interface SeedTemplate {
@@ -311,5 +312,15 @@ export const SEED_TEMPLATES: SeedTemplate[] = [
       "Flowchart LR",
       "flowchart LR\n    start[\"Start\"] --> check{\"Ready?\"}\n    check -->|yes| done[\"Done\"]\n    check -->|no| start",
     ),
+  },
+  {
+    id: "sequence",
+    name: "Sequence",
+    category: "diagram",
+    canvas_json: canvasJsonFromSequence(defaultSequenceSource(), { width: 1600, height: 900 }),
+    width: 1600,
+    height: 900,
+    sort_order: 13,
+    markdown: defaultDiagramMarkdown("Sequence", defaultSequenceSource()),
   },
 ];

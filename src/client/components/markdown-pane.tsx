@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { Pencil, Plus } from "lucide-preact";
+import { Copy, Pencil, Plus } from "lucide-preact";
 import { useEditor } from "../context";
 import {
   defaultMarkdown,
+  duplicateMermaidFence,
   insertMermaidFence,
   listMermaidFences,
   replaceMermaidFence,
 } from "../../design/markdown-doc";
-import { canvasJsonFromMermaid, defaultFlowchartSource, isFlowchartMermaid } from "../../design/mermaid";
+import { defaultFlowchartSource, isCanvasEditableMermaid } from "../../design/mermaid";
+import { canvasJsonFromMermaidSource } from "../../design/mermaid-canvas";
 import { renderMermaidSvg } from "../lib/mermaid-render";
 import { useAppTheme } from "../lib/theme";
 import { MarkdownEditor } from "./markdown-editor";
@@ -20,12 +22,14 @@ function MermaidWidget({
   index,
   onEditSource,
   onEditCanvas,
+  onDuplicate,
   theme,
 }: {
   source: string;
   index: number;
   onEditSource: () => void;
   onEditCanvas: () => void;
+  onDuplicate: () => void;
   theme: "light" | "dark";
 }) {
   const [svg, setSvg] = useState("");
@@ -60,7 +64,15 @@ function MermaidWidget({
           >
             Source
           </button>
-          {isFlowchartMermaid(source) ? (
+          <button
+            type="button"
+            class="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold border border-border-mid bg-transparent text-fg-secondary hover:bg-surface-hover hover:text-fg cursor-pointer"
+            onClick={onDuplicate}
+          >
+            <Copy size={12} />
+            Duplicate
+          </button>
+          {isCanvasEditableMermaid(source) ? (
             <button
               type="button"
               class="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold border-none bg-accent text-white hover:bg-accent-hover cursor-pointer"
@@ -127,6 +139,7 @@ export function MarkdownPane({
               theme={theme}
               onEditSource={() => openFenceSource(index, source)}
               onEditCanvas={() => onEditCanvas(index, source)}
+              onDuplicate={() => setMarkdown(duplicateMermaidFence(value, index))}
             />
           );
         }
@@ -134,7 +147,7 @@ export function MarkdownPane({
       },
       pre: ({ children }: { children?: unknown }) => <>{children}</>,
     }),
-    [fences, onEditCanvas, openFenceSource, theme],
+    [fences, onEditCanvas, openFenceSource, setMarkdown, theme, value],
   );
 
   return (
@@ -203,5 +216,5 @@ export function MarkdownPane({
 }
 
 export function canvasFromMermaidSource(source: string, width: number, height: number): string {
-  return canvasJsonFromMermaid(source, { width, height });
+  return canvasJsonFromMermaidSource(source, { width, height });
 }
