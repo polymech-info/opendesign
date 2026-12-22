@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { Context } from "hono";
@@ -22,6 +23,21 @@ export type EnsureLlmOpts = {
 
 const DEFAULT_HOST = "127.0.0.1";
 const DEFAULT_PORT = 8090;
+
+let generatedServeKey = "";
+
+/** Serve bearer for tanit-cli. `OPEND_LLM_KEY` wins; otherwise one key per process. */
+export function resolveLlmServeKey(): string {
+  const fromEnv = (process.env.OPEND_LLM_KEY || "").trim();
+  if (fromEnv) return fromEnv;
+  if (!generatedServeKey) generatedServeKey = randomBytes(24).toString("hex");
+  return generatedServeKey;
+}
+
+function llmAuthHeaders(key: string): Record<string, string> {
+  if (!key) return {};
+  return { authorization: `Bearer ${key}`, "x-api-key": key };
+}
 
 function exists(file: string) {
   try {
@@ -106,6 +122,36 @@ async function probeReady(url: string, timeoutMs = 800): Promise<boolean> {
   }
 }
 
+/** Protected LocalAdmin route. `/ready` stays open even when the serve key is missing. */
+export async function probeLlmAuthorized(url: string, key: string, timeoutMs = 800): Promise<boolean> {
+  if (!key) return false;
+  try {
+    const ac = new AbortController();
+    const t = setTimeout(() => ac.abort(), timeoutMs);
+    const res = await fetch(`${url.replace(/\/$/, "")}/v1/host-tool-providers`, {
+      signal: ac.signal,
+      headers: llmAuthHeaders(key),
+    });
+    clearTimeout(t);
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function canAttach(url: string, key: string): Promise<boolean> {
+  return (await probeReady(url)) && (await probeLlmAuthorized(url, key));
+}
+
+function warnUnauthorized(url: string, pinned: boolean) {
+  console.warn(
+    `  LLM:     ${url} is running but rejected the serve key.` +
+      (pinned
+        ? " Set OPEND_LLM_KEY to that daemon's --serve-api-key / TANIT_SERVE_API_KEY."
+        : " Skipping it and starting a keyed tanit-cli on another port."),
+  );
+}
+
 function pipeChildLogs(child: ChildProcess) {
   const write = (chunk: Buffer | string) => {
     const text = String(chunk).trimEnd();
@@ -126,11 +172,11 @@ function sleep(ms: number) {
   return new Promise((r) => setTimeout(r, ms));
 }
 
-async function waitReady(url: string, child: ChildProcess, timeoutMs: number): Promise<boolean> {
+async function waitReady(url: string, child: ChildProcess, timeoutMs: number, key: string): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (child.exitCode != null) return false;
-    if (await probeReady(url, 600)) return true;
+    if (await canAttach(url, key)) return true;
     await sleep(400);
   }
   return false;
@@ -140,11 +186,10 @@ export async function registerHostToolProvider(
   llm: LlmTarget,
   spec: { id: string; url: string },
 ): Promise<boolean> {
-  const headers: Record<string, string> = { "content-type": "application/json" };
-  if (llm.key) {
-    headers.authorization = `Bearer ${llm.key}`;
-    headers["x-api-key"] = llm.key;
-  }
+  const headers: Record<string, string> = {
+    "content-type": "application/json",
+    ...llmAuthHeaders(llm.key),
+  };
   try {
     const res = await fetch(`${llm.url.replace(/\/$/, "")}/v1/host-tool-providers`, {
       method: "POST",
@@ -203,11 +248,11 @@ function spawnTanit(
   if (opts.hostToolProvider) {
     args.push("--host-tool-provider", `${opts.hostToolProvider.id}=${opts.hostToolProvider.url}`);
   }
-  if (key) args.push("--serve-api-key", key);
+  args.push("--serve-api-key", key);
 
   const env = { ...process.env };
-  delete env.TANIT_SERVE_API_KEY;
-  if (key) env.TANIT_SERVE_API_KEY = key;
+  env.TANIT_SERVE_API_KEY = key;
+  env.TANIT_SERVE_KEY_ONCE = "1";
 
   console.log(`  LLM:     starting ${exe} on ${host}:${port}`);
   const child = spawn(exe, args, {
@@ -228,7 +273,8 @@ async function runEnsure(opts: EnsureLlmOpts): Promise<LlmHandle> {
   const envUrl = process.env.OPEND_LLM_URL?.trim();
   const requested = envUrl || `http://${DEFAULT_HOST}:${DEFAULT_PORT}`;
   const parsed = parseLlmUrl(requested);
-  const key = (process.env.OPEND_LLM_KEY || "").trim();
+  const key = resolveLlmServeKey();
+  const pinned = Boolean(envUrl);
   fs.mkdirSync(opts.cwd, { recursive: true });
 
   if (!handle) {
@@ -252,14 +298,18 @@ async function runEnsure(opts: EnsureLlmOpts): Promise<LlmHandle> {
     handle.cwd = opts.cwd;
   }
 
-  if (await probeReady(handle.url)) {
+  if (await canAttach(handle.url, key)) {
     console.log(`  LLM:     ${handle.url} (already running)`);
     await attachHostProvider(opts, handle);
     return handle;
   }
+  if (pinned && (await probeReady(handle.url))) {
+    warnUnauthorized(handle.url, true);
+    return handle;
+  }
 
   if (childAlive(handle.child)) {
-    if (await waitReady(handle.url, handle.child, 20_000)) {
+    if (await waitReady(handle.url, handle.child, 20_000, key)) {
       console.log(`  LLM:     ${handle.url}`);
       await attachHostProvider(opts, handle);
       return handle;
@@ -278,25 +328,33 @@ async function runEnsure(opts: EnsureLlmOpts): Promise<LlmHandle> {
       `  LLM:     not running at ${parsed.url} — tanit-cli not found. Set OPEND_TANIT_CLI or start:\n` +
         `           tanit-cli --no-gui llm agent --serve --host ${parsed.host} --port ${parsed.port} --preset ${
           (process.env.OPEND_LLM_PRESET || "quick").trim() || "quick"
-        } --consent-ui yolo`,
+        } --consent-ui yolo --serve-api-key <OPEND_LLM_KEY>`,
     );
     return handle;
   }
 
-  const ports = llmPortCandidates(parsed.port, Boolean(envUrl));
+  const ports = llmPortCandidates(parsed.port, pinned);
   for (const port of ports) {
     const url = `http://${parsed.host}:${port}`;
     if (await probeReady(url)) {
-      handle.url = url;
-      console.log(`  LLM:     ${url} (already running)`);
-      await attachHostProvider(opts, handle);
-      return handle;
+      if (await probeLlmAuthorized(url, key)) {
+        handle.url = url;
+        console.log(`  LLM:     ${url} (already running)`);
+        await attachHostProvider(opts, handle);
+        return handle;
+      }
+      warnUnauthorized(url, pinned);
+      if (pinned) {
+        handle.url = url;
+        return handle;
+      }
+      continue;
     }
 
     const child = spawnTanit(exe, parsed.host, port, opts, key);
     handle.child = child;
     handle.url = url;
-    if (await waitReady(url, child, 45_000)) {
+    if (await waitReady(url, child, 45_000, key)) {
       if (port !== parsed.port) console.log(`  LLM:     port ${parsed.port} busy, using ${port}`);
       console.log(`  LLM:     ${url}`);
       await attachHostProvider(opts, handle);
@@ -318,7 +376,7 @@ function emptyHandle(opts: EnsureLlmOpts): LlmHandle {
   const envUrl = process.env.OPEND_LLM_URL?.trim();
   const requested = envUrl || `http://${DEFAULT_HOST}:${DEFAULT_PORT}`;
   const parsed = parseLlmUrl(requested);
-  const key = (process.env.OPEND_LLM_KEY || "").trim();
+  const key = resolveLlmServeKey();
   fs.mkdirSync(opts.cwd, { recursive: true });
   if (!handle) {
     handle = {
@@ -414,8 +472,7 @@ export async function proxyLlmRequest(c: Context, llm: LlmTarget) {
     if (hopByHop(lower) || lower === "authorization" || lower === "x-api-key") return;
     headers.set(name, value);
   });
-  // OpenAI SDK always sends a dummy Bearer. An open `--serve` has no key —
-  // do not forward or invent one. Only inject when OPEND_LLM_KEY is set.
+  // OpenAI SDK always sends a dummy Bearer. Strip it and inject the serve key.
   if (targetLlm.key) {
     headers.set("authorization", `Bearer ${targetLlm.key}`);
     headers.set("x-api-key", targetLlm.key);

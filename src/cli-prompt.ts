@@ -9,7 +9,7 @@ import {
   type ToolCall,
 } from "./design/index.js";
 import { pickDesign } from "./cli-export.js";
-import type { LlmTarget } from "./server/llm.js";
+import { resolveLlmServeKey, type LlmTarget } from "./server/llm.js";
 import { resolveRoots } from "./server/paths.js";
 import { loadProjectGuides } from "./server/project-guides.js";
 import * as store from "./server/store.js";
@@ -42,7 +42,7 @@ export type CliPromptResult = {
 
 function defaultComplete(llm: LlmTarget): Complete {
   const client = new OpenAI({
-    apiKey: llm.key || "opendesign-local",
+    apiKey: llm.key || resolveLlmServeKey(),
     baseURL: `${llm.url.replace(/\/$/, "")}/v1`,
     timeout: 300_000,
     maxRetries: 0,

@@ -45,7 +45,7 @@ import { alignableSelection } from "../lib/align-objects";
 import { isCroppableImage, readImageCrop, setImageCropOrigin, setImageCropZoom } from "../lib/image-crop";
 import { isElementGroup, isInsideElementGroup, elementDisplayName } from "../lib/element-group";
 import { isBgImage, pagePhotoSrc } from "../lib/background-image";
-import { CanvasOrientationField } from "./canvas-size-picker";
+import { CanvasOrientationField, CanvasSizeFields } from "./canvas-size-picker";
 import { DesignLengthInput } from "./design-length-input";
 import { subscribeMeasureUnit, type MeasureUnit } from "../lib/canvas-rulers";
 import { sceneBounds } from "../lib/snap-guides";
@@ -1090,10 +1090,12 @@ export function RightSidebar() {
               }}
             />
           </div>
-          <div class="flex items-center justify-between">
-            <span class="text-[11px] text-fg-muted">Dimensions</span>
-            <span class="text-[11px] text-fg-secondary font-mono">{canvasWidth} x {canvasHeight}</span>
-          </div>
+          <CanvasSizeFields
+            width={canvasWidth}
+            height={canvasHeight}
+            unit={measureUnit}
+            onSelect={(width, height) => setCanvasSize(width, height)}
+          />
           <CanvasOrientationField
             width={canvasWidth}
             height={canvasHeight}

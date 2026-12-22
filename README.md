@@ -37,7 +37,7 @@ Original: [clawnify/OpenDesign](https://github.com/clawnify/OpenDesign). This fo
 
 ### Canvas editor
 
-- Multi-page stills, canvas-size presets, undo/redo, snap guides, and layers
+- Multi-page stills, canvas-size presets, typed width and height in the property panel, undo/redo, snap guides, and layers
 - Text, extra shapes, Tabler icons, Iconify search, uploads, and reusable elements
 - Glass, gradients, opacity, patterns, shadows, and page color / gradient / image backgrounds
 - Named groups, align / same width / same height (first selected is the source), front/back, maximize to canvas, hide/show, copy-paste objects and styles
@@ -67,6 +67,7 @@ Original: [clawnify/OpenDesign](https://github.com/clawnify/OpenDesign). This fo
 - Design DSL — stable IDs, roles, widgets, styles, content, and geometry in a compact text format
 - Chat in the editor (Tanit host tools) plus `pm-opendesign prompt` / `query` for batch edits
 - MCP for Cursor / Claude Desktop (`pm-opendesign mcp` or `POST /api/mcp`)
+- Editor chat starts `tanit-cli llm agent --serve` on demand with a serve API key
 
 ### Local-first
 
@@ -223,19 +224,45 @@ canvas (banner: **Reloaded from CLI**).
 Set `OPEND_TANIT_CLI`, `OPEND_LLM_URL`, `OPEND_LLM_KEY`, or
 `OPEND_LLM_PRESET` the same way as editor chat.
 
+### Tanit LLM serve key
+
+Chat, `prompt`, and MCP `prompt_design` call `tanit-cli llm agent --serve`.
+Loopback alone does not authorize `/v1/*`. OpenDesign always sends a serve
+bearer:
+
+| | |
+|---|---|
+| `OPEND_LLM_KEY` | Serve bearer. Same value as `--serve-api-key` / `TANIT_SERVE_API_KEY` |
+| unset | OpenDesign mints one key for this process and starts tanit-cli with it |
+| `OPEND_LLM_URL` | Existing daemon. Set `OPEND_LLM_KEY` to that daemon's serve key |
+
+The editor proxy strips the browser dummy `Authorization` and injects the serve
+key. `/health`, `/ready`, and `GET /v1/models` stay open; chat, host-tool
+registration, and path tools need the key. A daemon that answers `/ready` but
+rejects the key is skipped so OpenDesign can start a keyed listener on the next
+port.
+
+```bash
+# Reuse a daemon you started yourself
+$env:OPEND_LLM_URL = "http://127.0.0.1:8090"
+$env:OPEND_LLM_KEY = $env:TANIT_SERVE_API_KEY
+pm-opendesign
+```
+
 ## MCP
 
 OpenDesign speaks MCP JSON-RPC 2.0 (no SDK) so Cursor, Claude Desktop, or any
 MCP client can create and edit designs on disk. Direct Design DSL tools plus
 `prompt_design`, which is the same Tanit agent loop as `pm-opendesign prompt`.
 Mutating calls save immediately and stamp `updated_by=cli` so an open editor
-reloads. `prompt_design` needs `tanit-cli --serve` (the editor starts it, or set
-`OPEND_LLM_URL` / `OPEND_TANIT_CLI`).
+reloads. `prompt_design` needs `tanit-cli --serve` with a serve key (the editor
+starts it, or set `OPEND_LLM_URL` plus `OPEND_LLM_KEY`).
 
 Editor chat must not own a second tool loop (no JSON scrape, no client `tools[]`
 executor). Tanit `--serve` is the agent; host `IAgentToolProvider` is how
 `design_*` attach. MCP here is for Cursor / other clients, not the editor chat
-path. Contract: [docs/llm/llm-server.md](../../docs/llm/llm-server.md).
+path. Contract: [packages/llm.cpp/docs/llm-server.md](../../packages/llm.cpp/docs/llm-server.md)
+· [releases/web-docs/api/llm_server.md](../../releases/web-docs/api/llm_server.md).
 
 ### Cursor — stdio (recommended)
 

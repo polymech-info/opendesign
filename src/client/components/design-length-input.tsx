@@ -8,6 +8,7 @@ export function DesignLengthInput({
   label,
   title,
   className,
+  normalize,
   onCommit,
 }: {
   value: number;
@@ -16,6 +17,8 @@ export function DesignLengthInput({
   label: string;
   title?: string;
   className: string;
+  /** Clamp or reject a parsed pixel length. Null reverts the field. */
+  normalize?: (px: number) => number | null;
   onCommit: (px: number) => void;
 }) {
   const text = formatDesignLength(value, unit, span);
@@ -26,7 +29,12 @@ export function DesignLengthInput({
   }, [text, focused]);
   const commit = (raw: string) => {
     setFocused(false);
-    const next = parseDesignLength(raw, unit, span);
+    const parsed = parseDesignLength(raw, unit, span);
+    if (parsed == null) {
+      setDraft(text);
+      return;
+    }
+    const next = normalize ? normalize(parsed) : parsed;
     if (next == null) {
       setDraft(text);
       return;

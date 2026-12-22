@@ -9,6 +9,8 @@ import {
   orientedCanvasSize,
   type CanvasOrientation,
 } from "../lib/canvas-size";
+import { type MeasureUnit } from "../lib/canvas-rulers";
+import { DesignLengthInput } from "./design-length-input";
 
 const inputClass =
   "w-full min-w-0 bg-surface-card border border-border-mid rounded-md text-xs text-fg-secondary px-2 py-1.5 outline-none focus:border-accent font-mono";
@@ -47,6 +49,79 @@ export function CanvasOrientationField({
             {id}
           </button>
         ))}
+      </div>
+    </div>
+  );
+}
+
+const sizeFieldClass =
+  "w-full min-w-0 bg-surface-card border border-border-mid rounded-md text-xs text-fg-secondary px-2 py-1.5 outline-none focus:border-accent font-mono tabular-nums";
+
+/** Percent is relative to the canvas, so the canvas itself stays in pixels. */
+function canvasSizeUnit(unit: MeasureUnit): Exclude<MeasureUnit, "%"> {
+  return unit === "%" ? "px" : unit;
+}
+
+export function CanvasSizeFields({
+  width,
+  height,
+  unit,
+  onSelect,
+}: {
+  width: number;
+  height: number;
+  unit: MeasureUnit;
+  onSelect: (width: number, height: number) => void;
+}) {
+  const displayUnit = canvasSizeUnit(unit);
+  const apply = (nextWidth: number, nextHeight: number) => {
+    const size = normalizeCanvasSize(nextWidth, nextHeight);
+    if (!size || (size.width === width && size.height === height)) return;
+    onSelect(size.width, size.height);
+  };
+  const axisTitle = (axis: "width" | "height") =>
+    unit === "%"
+      ? `Canvas ${axis} in pixels. Percent applies to positions on the canvas.`
+      : `Canvas ${axis}. ${CANVAS_SIZE_MIN}–${CANVAS_SIZE_MAX} px.`;
+  return (
+    <div>
+      <label class="text-[11px] text-fg-muted mb-1 block">
+        Size{displayUnit === "px" ? "" : ` (${displayUnit})`}
+      </label>
+      <div class="flex items-center gap-1.5">
+        <div class="flex-1 min-w-0">
+          <DesignLengthInput
+            label="W"
+            value={width}
+            unit={displayUnit}
+            span={width}
+            className={sizeFieldClass}
+            title={axisTitle("width")}
+            normalize={(px) => normalizeCanvasSize(px, height)?.width ?? null}
+            onCommit={(px) => apply(px, height)}
+          />
+        </div>
+        <button
+          type="button"
+          class="p-1.5 rounded-md text-fg-muted bg-transparent border border-transparent cursor-pointer hover:bg-surface-hover hover:text-fg shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
+          title="Swap width and height"
+          disabled={width === height}
+          onClick={() => apply(height, width)}
+        >
+          <ArrowLeftRight size={13} />
+        </button>
+        <div class="flex-1 min-w-0">
+          <DesignLengthInput
+            label="H"
+            value={height}
+            unit={displayUnit}
+            span={height}
+            className={sizeFieldClass}
+            title={axisTitle("height")}
+            normalize={(px) => normalizeCanvasSize(width, px)?.height ?? null}
+            onCommit={(px) => apply(width, px)}
+          />
+        </div>
       </div>
     </div>
   );
